@@ -47,6 +47,7 @@
     "pctMore": "for each 1% more, up to {max}",
     "pctLess": "for each 1% less, up to {max} a category",
     "eachBudget": "each budget",
+    "eachReport": "each report date",
     "month": "a month"
   },
   "how": {
@@ -61,6 +62,8 @@
     "rule": "Make a rule that sorts payments into a category",
     "setupBank": "Link your first bank or card",
     "setupMore": "Make your first budget or jar, or add cash or a pension",
+    "setupTax": "On Taxes and reports: add your first report or payment, and set your business type",
+    "taxDone": "On Taxes and reports: mark a report as sent or paid",
     "kept": "When you end the month with part of your income left",
     "better": "When you keep a bigger share of your income than the month before",
     "catLess": "When you spend less in a category than the month before",
@@ -83,8 +86,11 @@
       "budget": "Made your first budget",
       "jar": "Made your first jar",
       "cash": "Added your cash",
-      "pension": "Added your pension"
+      "pension": "Added your pension",
+      "tax": "Added your first report or payment on Taxes and reports",
+      "biz": "Set your business type on Taxes and reports"
     },
+    "taxDone": "Marked a report as sent or paid",
     "kept": "Kept {d}% of the month's income",
     "better": "Kept {d}% more of your income than the month before",
     "catLess": "Spent less on {d} than the month before",

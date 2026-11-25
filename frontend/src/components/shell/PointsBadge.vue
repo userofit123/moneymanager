@@ -108,6 +108,8 @@ const ICON = {
   rule: '<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>',
   setupBank: '<path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/>',
   setupMore: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  setupTax: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
+  taxDone: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 14l2 2 4-4"/>',
   kept: '<path d="M7 3h10v3H7zM6 6h12v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z"/><path d="M9 14h6"/>',
   better: '<path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/>',
   catLess: '<path d="M3 7l6 6 4-4 8 9"/><path d="M15 18h6v-6"/>',
@@ -131,6 +133,8 @@ const howNow = computed(() => [
   how("rule", POINTS.rule, tk("per.eachRule")),
   how("setupBank", POINTS.setupBank, tk("per.once")),
   how("setupMore", POINTS.setupBudget, tk("per.onceEach")),
+  how("setupTax", POINTS.setupTax, tk("per.onceEach")),
+  how("taxDone", POINTS.taxDone, tk("per.eachReport")),
 ]);
 const howMonth = computed(() => [
   how("kept", POINTS.keptPerPct, tk("per.pct", { max: f0(POINTS.keptPerPct * POINTS.keptMaxPct) }), tk("how.keptWhat")),

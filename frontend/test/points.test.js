@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { POINTS, levelFor, levelOf, newLevel, award, earnFromChange, pointsUpkeep, pointsSummary, pointsByMonth, monthParts, setupDone, takeBack } from "../src/lib/points.js";
 import { setField, addTags, roSave, xfOk, dupKeep } from "../src/lib/txactions.js";
+import { addTaxItem, editTaxItem, markTaxDone, unmarkTaxDone, setBizTypes } from "../src/lib/taxReports.js";
 import { createDataStore } from "../src/stores/data.js";
 import { setNow } from "../src/core/clock.js";
 
@@ -368,4 +369,49 @@ test("the data store's level follows every change, quiet ones and Undo too", asy
   assert.equal(step(), 0); // back to level 2, remembered
   D.change((S) => { award(S, "cat:2", "cat", 150, DAY); return [["Edited category", "Tea"]]; });
   assert.equal(step(), 3); // level 3 again: celebrated again
+});
+
+// Taxes and reports: made-up items only
+const taxBase = () => ({ ...base(), taxItems: [{ id: 7, n: "VAT report", repeat: { every: 2, month: 1, day: 15 }, moved: {}, done: {} }], bizTypes: [] });
+
+test("Taxes and reports: the first item and a business type earn setup points once; they stay when deleted", () => {
+  const S = { accounts: [], taxItems: [], bizTypes: [], points: {} };
+  assert.deepEqual(setupDone(S), []);
+  addTaxItem(S, { n: "Income tax advance" });
+  setBizTypes(S, [{ id: "patur", n: "Small business", from: "2026-01-01" }]);
+  assert.deepEqual(setupDone(S).map((x) => [x.key, x.pts]), [["setup:tax", POINTS.setupTax], ["setup:biz", POINTS.setupBiz]]);
+  pointsUpkeep(S, DAY, []);
+  pointsUpkeep(S, DAY, []);
+  assert.equal(total(S), POINTS.setupTax + POINTS.setupBiz);
+  S.taxItems = []; S.bizTypes = [];
+  pointsUpkeep(S, DAY, []);
+  assert.equal(total(S), 100);
+});
+
+test("Taxes and reports: a report date marked sent or paid earns once per item and date", () => {
+  let S = act(taxBase(), (n) => markTaxDone(n, 7, "2026-11-15", { sent: true }, DAY));
+  assert.equal(total(S), POINTS.taxDone); // no extra update point for the same item
+  S = act(S, (n) => markTaxDone(n, 7, "2026-11-15", { sent: true, paid: 500 }, DAY)); // the same date again: an update
+  assert.equal(total(S), POINTS.taxDone + POINTS.edit);
+  S = act(S, (n) => unmarkTaxDone(n, 7, "2026-11-15"));
+  S = act(S, (n) => markTaxDone(n, 7, "2026-11-15", { paid: 500 }, DAY)); // marked again: no second time
+  assert.equal(total(S), POINTS.taxDone + POINTS.edit);
+  S = act(S, (n) => markTaxDone(n, 7, "2027-01-15", { paid: 300 }, DAY)); // another date
+  assert.equal(total(S), 2 * POINTS.taxDone + POINTS.edit);
+});
+
+test("Taxes and reports: changing an item or attaching a paper earns the usual update points", () => {
+  let S = act(taxBase(), (n) => editTaxItem(n, 7, { n: "VAT report (2 months)", repeat: { every: 2, month: 1, day: 15 } }));
+  assert.equal(total(S), POINTS.edit);
+  S = act(S, (n) => { const t = n.tx[0]; t.docs = ["receipt.pdf"]; t.docIds = [3]; return [["Attached document", "Shop: receipt.pdf"]]; });
+  assert.equal(total(S), 2 * POINTS.edit);
+});
+
+test("Taxes and reports: Undo of marking a report done takes its points back", async () => {
+  const D = createDataStore({ fetchJson: async () => ({ rev: 1, audit: [], ...taxBase() }), connect: () => () => {}, send: async () => ({ ok: true, status: 200, json: { rev: 2, auditIds: [] } }), delay: 5, earn: (a, b, L) => earnFromChange(a, b, L, DAY) });
+  await D.load();
+  const [e] = D.change((S) => markTaxDone(S, 7, "2026-11-15", { sent: true }, DAY));
+  assert.equal(total(D.state.value), POINTS.taxDone);
+  D.undo(e);
+  assert.equal(total(D.state.value), 0);
 });

@@ -11,6 +11,7 @@
 import { withTransfers, addM, rdOf } from "./home.js";
 import { countedTx } from "./bills.js";
 import { isIn, isOut } from "./moneyIn.js";
+import { isDone } from "./taxReports.js";
 
 // ---- the points for each thing (one table, easy to tune) ----
 export const POINTS = {
@@ -26,6 +27,9 @@ export const POINTS = {
   setupJar: 50, // first jar
   setupCash: 50, // first cash account entered by hand
   setupPension: 50, // first pension amount entered
+  setupTax: 50, // first item on Taxes and reports
+  setupBiz: 50, // business type set on Taxes and reports
+  taxDone: 10, // a report marked sent or paid (once per item and date)
   allCat: 50, // every payment of a month has a category (once per month)
   keptPerPct: 10, // each 1% of the month's income kept ...
   keptMaxPct: 30, // ... up to 30% (300 points)
@@ -97,6 +101,8 @@ const NO_CAT = (c) => !c || c === "Uncategorized";
 const NOT_BY_HAND = new Set(["Added categories from an AI file"]);
 // Saved data that is not the person's items (history, points, settings), left out when looking for what a change updated.
 const NOT_ITEMS = new Set(["audit", "points", "cfg", "ntfy"]);
+// A report date marked done on Taxes and reports: sent, or an amount paid.
+const isTaxDone = (d) => isDone({ done: d });
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // The points a change made by the person earns, worked out from what it changed (before → after) and its history lines.
@@ -127,6 +133,12 @@ export function earnFromChange(before, after, lines, today) {
   const xf0 = new Map((before.xf || []).map((x) => [x.o, x]));
   (after.xf || []).forEach((x, i) => { const o = xf0.get(x.o); if (o && o.st !== x.st && (x.st === "ok" || x.st === "rej") && o.st !== "ok" && o.st !== "rej") give("review:xf:" + x.o, "review", POINTS.review, undefined, "xf:" + itemId(x, i)); });
   Object.keys(after.dupOk || {}).forEach((id) => { if (!(before.dupOk || {})[id]) give("review:dup:" + id, "review", POINTS.review, undefined, "dupOk:" + id); });
+  // Taxes and reports: a date of a report item marked done (sent or paid), once per item and date
+  const tax0 = new Map((before.taxItems || []).map((x, i) => [itemId(x, i), x]));
+  (after.taxItems || []).forEach((x, i) => {
+    const id = itemId(x, i), was = tax0.get(id)?.done || {};
+    Object.entries(x?.done || {}).forEach(([k, d]) => { if (isTaxDone(d) && !isTaxDone(was[k])) give("taxdone:" + id + ":" + k, "taxDone", POINTS.taxDone, k, "taxItems:" + id); });
+  });
   if (acts.has("Deleted duplicate")) { const now = new Set((after.tx || []).map((t) => t.id)); old.forEach((t, id) => { if (!now.has(id)) give("review:dup:" + id, "review", POINTS.review, undefined, "tx:" + id); }); }
   // Any other update to the person's items (a payment, marking a bill, a budget, a jar, cleaning up ...) earns POINTS.edit
   // for each item it changed, unless that item just earned a point of its own above. Once a day per item (the key is the
@@ -205,6 +217,8 @@ export function setupDone(S) {
   if ((S.jars || []).length) out.push(["setup:jar", POINTS.setupJar]);
   if (A.some((a) => a.custom && a.ck === "cash")) out.push(["setup:cash", POINTS.setupCash]);
   if (A.some((a) => a.kind === "pension" && +a.v > 0)) out.push(["setup:pension", POINTS.setupPension]);
+  if ((S.taxItems || []).length) out.push(["setup:tax", POINTS.setupTax]);
+  if ((S.bizTypes || []).length) out.push(["setup:biz", POINTS.setupBiz]);
   return out.map(([key, pts]) => ({ key, kind: "setup", pts, d: key.slice(6) }));
 }
 
