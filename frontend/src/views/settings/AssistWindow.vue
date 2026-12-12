@@ -23,15 +23,16 @@ let drag = null;
 function down(e) {
   dragged = false;
   if (e.pointerType === "mouse") return;
+  if (drag) { drag = null; dragged = true; return; } // a second finger (a pinch): no scroll, no click
   e.target.setPointerCapture(e.pointerId);
-  drag = { y: e.clientY, dy: 0, at: at(e), sending: false };
+  drag = { id: e.pointerId, y: e.clientY, y0: e.clientY, dy: 0, at: at(e), sending: false };
 }
 function move(e) {
-  if (!drag) return;
+  if (!drag || e.pointerId !== drag.id) return;
   const r = e.target.getBoundingClientRect();
   drag.dy += ((drag.y - e.clientY) * AS.value.h) / r.height;
   drag.y = e.clientY;
-  if (Math.abs(drag.dy) > 8) dragged = true;
+  if (Math.abs(e.clientY - drag.y0) > 10) dragged = true; // screen pixels
   if (dragged) sendDrag(drag);
 }
 async function sendDrag(d) {
@@ -42,7 +43,7 @@ async function sendDrag(d) {
   d.sending = false;
   sendDrag(d);
 }
-function up() { drag = null; }
+function up(e) { if (drag && e.pointerId !== drag.id) return; drag = null; }
 function send() { if (text.value) { assistPost("type", { text: text.value }); text.value = ""; } }
 // a verification window that was already open when the app started opens again here (watchJobs)
 watch(assistWaiting, async (w) => { if (!w) return; assistWaiting.value = null; await loadConn(); assistOpen(w.source, w.id); }, { immediate: true });
