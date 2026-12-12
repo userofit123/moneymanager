@@ -3,8 +3,10 @@
 A finance app for people who are **not** financial and don't know financial terms. Read these rules before every change.
 
 ## Task queue
-The chat message "Work the queue" means: read and follow `workflow/RUNNER.md` (tasks from the Focus list
-"Money Manager", account "Server"). Otherwise tasks come from the chat as usual. `workflow/` is
+The chat message "Work the queue" means: work this project's Priore list (Focus list "Money Manager", account
+"Server") with the shared queue runner, for this project only: follow /home/rr/WWS/runner/CLAUDE.md as if
+told `monitor moneymanager`, with /home/rr/WWS/runner/shared-rules.md and `workflow/RUNNER.md`. The usual way is a
+chat opened on /home/rr/WWS/runner and the message "monitor". Otherwise tasks come from the chat as usual. `workflow/` is
 git-ignored and never committed.
 
 ## Goals
