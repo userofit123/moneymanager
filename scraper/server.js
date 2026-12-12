@@ -246,7 +246,10 @@ async function assistStart(company, profile) {
   page.on("request", (rq) => { if (rq.isNavigationRequest() && !rq.frame()?.parentFrame() && !ok(rq.url())) rq.abort("blockedbyclient").catch(() => {}); else rq.continue().catch(() => {}); });
   browser.on("targetcreated", async (t) => { try { if (t.type() === "page" && t.url() && !ok(t.url())) { const p = await t.page(); if (p) await p.close(); } } catch {} });
   assist = { company, browser, page, timer: setTimeout(assistStop, ASSIST_IDLE_MS) };
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
+  // wait for the bank's page itself, not the frames inside it: goto also waits for every frame, so a slow captcha from another site held the window for up to a minute
+  const shown = new Promise((r) => page.once("domcontentloaded", r));
+  const nav = page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
+  await Promise.race([shown, nav]);
   return { width: VIEW.width, height: VIEW.height };
 }
 const touch = () => { if (assist) { clearTimeout(assist.timer); assist.timer = setTimeout(assistStop, ASSIST_IDLE_MS); } };

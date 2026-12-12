@@ -29,7 +29,8 @@ before(async () => {
     res.writeHead(404); res.end();
   });
   await new Promise((r) => bank.listen(18111, "127.0.0.1", r));
-  other = http.createServer((req, res) => { otherHits.push(req.url); res.writeHead(200, { "content-type": "text/html" }); res.end(page("<input type=checkbox> I am not a robot")); });
+  // the captcha site answers slowly, as a real one can: the window must not wait for it
+  other = http.createServer((req, res) => { otherHits.push(req.url); setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end(page("<input type=checkbox> I am not a robot")); }, req.url === "/captcha" ? 8000 : 0); });
   await new Promise((r) => other.listen(18113, "127.0.0.1", r));
   profiles = fs.mkdtempSync(path.join(os.tmpdir(), "profiles-"));
   scraper = spawn("node", ["server.js"], {
@@ -107,7 +108,9 @@ test("a scrape is refused while a verification window is open", { skip, timeout:
 test("a bot-check page: the captcha frame from another site loads, the page scrolls inside its box, and links still cannot leave the bank", { skip, timeout: 60000 }, async () => {
   anomaly = true;
   try {
+    const t0 = Date.now();
     await call("POST", "/assist/start", { company: "max" });
+    assert.ok(Date.now() - t0 < 5000, "opening the window waited for the slow captcha frame");
     await wait(1000);
     assert.ok(otherHits.includes("/captcha"), "the captcha frame was blocked");
     assert.equal(await where(), "/login");
@@ -118,7 +121,6 @@ test("a bot-check page: the captcha frame from another site loads, the page scro
     await wait(500);
     assert.ok(!otherHits.includes("/away"));
     assert.notEqual((await call("GET", "/assist/status")).body.host, "localhost"); // stopped (Chrome shows its own "blocked" page)
-    await call("POST", "/assist/stop");
-  } finally { anomaly = false; }
+  } finally { anomaly = false; await call("POST", "/assist/stop"); }
 });
 
