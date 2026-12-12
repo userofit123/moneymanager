@@ -17,7 +17,7 @@ import { pages, SHORT } from "../routes.js";
 // newKey: a recovery key to show once before the app opens (after the first password, or after a reset with the old key)
 export const app = reactive({ phase: "start", authMode: "login", need2fa: false, error: "", newKey: "", keyWhy: "" });
 // a bank verification window that was already open when the app started (Settings → Connections shows it)
-export const assistWaiting = ref("");
+export const assistWaiting = ref(null);
 
 export async function boot() {
   startTheme();
@@ -41,7 +41,7 @@ async function afterLogin() {
   bootDone();
   if (app.phase !== "ready") return;
   startUpdates();
-  watchJobs((source) => { assistWaiting.value = source; });
+  watchJobs((source, id) => { assistWaiting.value = { source, id }; });
   openFromAddress();
 }
 

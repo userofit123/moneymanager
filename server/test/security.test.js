@@ -249,6 +249,8 @@ test("sync with a mock scraper: credentials are sent, data lands, lock-out stops
     if (req.url.startsWith("/assist/")) {
       const act = req.url.slice(8); globalThis.__assist = (globalThis.__assist || []).concat(act + (b ? " " + b : ""));
       if (act === "screen") { res.setHeader("content-type", "image/jpeg"); return res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9])); }
+      if (act === "start" && globalThis.__startDelay) await new Promise((r) => setTimeout(r, globalThis.__startDelay));
+      if (act === "secret" && globalThis.__notBankFocus) { res.statusCode = 409; res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ error: "Click a field on the bank's own page first." })); }
       res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ ok: true, width: 1024, height: 768 }));
     }
     const j = JSON.parse(b); seen.push({ key: req.headers["x-scraper-key"], j });
@@ -364,20 +366,30 @@ test("device verification: one window at a time, drives the scraper, never revea
   assert.equal((await call("GET", "/api/assist/screen", { cookie })).status, 409); // no window yet
   const start = await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X });
   assert.equal(start.status, 200);
-  assert.equal((await call("GET", "/api/jobs", { cookie })).body.kind, "assist");
+  const H = { ...X, "x-assist-id": start.body.assistId };
+  const jobNow = (await call("GET", "/api/jobs", { cookie })).body;
+  assert.equal(jobNow.kind, "assist"); assert.equal(jobNow.id, start.body.assistId); // a window that is open again after a reload picks up its id here
+  assert.equal((await call("GET", "/api/assist/screen", { cookie })).status, 409); // without the window's id: refused
   await call("PUT", "/api/connections/max", { cookie, headers: X, body: { username: "u@example.com", password: "pw-max-assist" } });
   assert.equal((await call("POST", "/api/connections/max/assist/start", { cookie, headers: X })).status, 409);
   assert.equal((await call("POST", "/api/connections/max/test", { cookie, headers: X })).status, 409);
   assert.equal((await call("POST", "/api/sync", { cookie, headers: X })).status, 409);
-  const img = await fetch(base + "/api/assist/screen", { headers: { cookie } });
+  const img = await fetch(base + "/api/assist/screen", { headers: { cookie, "x-assist-id": start.body.assistId } });
   assert.equal(img.headers.get("content-type"), "image/jpeg");
-  await call("POST", "/api/assist/click", { cookie, headers: X, body: { x: 10, y: 20 } });
-  await call("POST", "/api/assist/key", { cookie, headers: X, body: { key: "Tab" } });
-  const typed = await call("POST", "/api/assist/credential", { cookie, headers: X, body: { field: "password" } });
+  await call("POST", "/api/assist/click", { cookie, headers: H, body: { x: 10, y: 20 } });
+  await call("POST", "/api/assist/key", { cookie, headers: H, body: { key: "Tab" } });
+  const typed = await call("POST", "/api/assist/credential", { cookie, headers: H, body: { field: "password" } });
   assert.deepEqual(typed.body, { ok: true }); // the response never carries the value
-  assert.equal((await call("POST", "/api/assist/credential", { cookie, headers: X, body: { field: "nonsense" } })).status, 400);
-  assert.ok(globalThis.__assist.some((a) => a.startsWith("type") && a.includes("very-secret-pw"))); // it went to the scraper
-  assert.equal((await call("POST", "/api/assist/stop", { cookie, headers: X })).status, 200);
+  assert.equal((await call("POST", "/api/assist/credential", { cookie, headers: H, body: { field: "nonsense" } })).status, 400);
+  // the saved password goes to the scraper as a secret: typed only into the bank's own page, never as plain typing
+  assert.ok(globalThis.__assist.some((a) => a.startsWith("secret") && a.includes("very-secret-pw")));
+  assert.ok(!globalThis.__assist.some((a) => a.startsWith("type") && a.includes("very-secret-pw")));
+  globalThis.__notBankFocus = true; // the focus is in a captcha box from another site: the scraper refuses, and so does the app
+  try {
+    const refused = await call("POST", "/api/assist/credential", { cookie, headers: H, body: { field: "password" } });
+    assert.equal(refused.status, 409); assert.equal(refused.body.error, "Click a field on the bank's own page first.");
+  } finally { globalThis.__notBankFocus = false; }
+  assert.equal((await call("POST", "/api/assist/stop", { cookie, headers: H })).status, 200);
   assert.equal(await isLocked("hapoalim"), false); // verified: the OTP lock is lifted
   assert.equal((await call("GET", "/api/jobs", { cookie })).body, null);
   assert.equal((await call("GET", "/api/assist/screen", { cookie })).status, 409);
@@ -387,12 +399,15 @@ test("device verification: one window at a time, drives the scraper, never revea
 
 test("device verification: a window closed without saying so never blocks a new one", async (t) => {
   globalThis.__assist = [];
-  assert.equal((await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X })).status, 200);
+  const first = await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X });
+  assert.equal(first.status, 200);
   // the same bank again (its window was closed without ending it): a new window replaces the old one
-  assert.equal((await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X })).status, 200);
+  const second = await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X });
+  assert.equal(second.status, 200);
+  assert.notEqual(second.body.assistId, first.body.assistId);
   assert.equal(globalThis.__assist.filter((a) => a.startsWith("start")).length, 2);
   // another bank while this window is still being watched: refused
-  await fetch(base + "/api/assist/screen", { headers: { cookie } });
+  await fetch(base + "/api/assist/screen", { headers: { cookie, "x-assist-id": second.body.assistId } });
   assert.equal((await call("POST", "/api/connections/max/assist/start", { cookie, headers: X })).status, 409);
   // nobody has looked at it for 25 seconds (the tab was closed): another bank may replace it
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -403,6 +418,41 @@ test("device verification: a window closed without saying so never blocks a new 
   t.mock.timers.tick(4 * 60 * 1000 + 1000);
   assert.equal((await call("GET", "/api/jobs", { cookie })).body, null);
   t.mock.timers.reset();
+});
+
+test("device verification: a replaced window can no longer drive, close or verify the new one", async () => {
+  globalThis.__assist = [];
+  await recordResult("hapoalim", false, "OTP_REQUIRED: the bank asked for a one-time code", {});
+  const old = await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X });
+  const now = await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X }); // the same bank again, from another tab
+  const stale = { ...X, "x-assist-id": old.body.assistId }, fresh = { ...X, "x-assist-id": now.body.assistId };
+  assert.equal((await call("GET", "/api/assist/screen", { cookie, headers: { "x-assist-id": old.body.assistId } })).status, 409);
+  assert.equal((await call("POST", "/api/assist/click", { cookie, headers: stale, body: { x: 1, y: 1 } })).status, 409);
+  assert.equal((await call("POST", "/api/assist/type", { cookie, headers: stale, body: { text: "x" } })).status, 409);
+  assert.equal((await call("POST", "/api/assist/credential", { cookie, headers: stale, body: { field: "password" } })).status, 409);
+  globalThis.__assist = [];
+  assert.equal((await call("POST", "/api/assist/stop", { cookie, headers: stale })).status, 409);
+  assert.deepEqual(globalThis.__assist, []); // the scraper was not told to stop
+  assert.equal((await call("GET", "/api/jobs", { cookie })).body.id, now.body.assistId); // the new window is still open
+  assert.equal(await isLocked("hapoalim"), true); // and nothing was marked as verified
+  assert.equal((await call("POST", "/api/assist/stop", { cookie, headers: fresh })).status, 200);
+  assert.equal(await isLocked("hapoalim"), false);
+  assert.equal((await call("GET", "/api/jobs", { cookie })).body, null);
+});
+
+test("device verification: two starts at once for the same bank open one window and refuse the other", async () => {
+  globalThis.__assist = []; globalThis.__startDelay = 300;
+  try {
+    const [a, b] = await Promise.all([
+      call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X }),
+      call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X }),
+    ]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+    const won = a.status === 200 ? a : b;
+    assert.equal(globalThis.__assist.filter((x) => x.startsWith("start")).length, 1); // one browser
+    assert.equal((await call("GET", "/api/jobs", { cookie })).body.id, won.body.assistId); // the window that opened is the one kept
+    assert.equal((await call("POST", "/api/assist/stop", { cookie, headers: { ...X, "x-assist-id": won.body.assistId } })).status, 200);
+  } finally { globalThis.__startDelay = 0; }
 });
 
 test("an uploaded PDF can be viewed again; bad ids are a clean 404", async () => {

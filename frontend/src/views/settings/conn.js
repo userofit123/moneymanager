@@ -126,7 +126,8 @@ export async function syncSet(k, v) {
 }
 
 // ---- "Verify login": the bank's page in the app's own browser, shown live (#assist) ----
-// AS = { src, label, fields, w, h }; the picture is fetched every 800 ms while it is open.
+// AS = { src, id, label, fields, w, h }; the picture is fetched every 800 ms while it is open. Every request carries the window's id
+// (x-assist-id), so a window that was replaced by a newer one can no longer drive or close it.
 export const AS = shallowRef(null);
 export const shot = ref(""); // the current picture (an object URL)
 let timer = null, busy = false;
@@ -136,12 +137,12 @@ export async function assistStart(src) {
   if (job.value) { toast(i18n.global.t("sync.waitFirst"), { kind: "err" }); return; }
   startJob(src, "assist");
   toast(ck("toast.opening"), { kind: "info" });
-  try { await data.api(`/api/connections/${src}/assist/start`, { method: "POST" }); assistOpen(src); } catch (e) { endJob(); toast(tx(e.message), { kind: "err" }); }
+  try { const r = await data.api(`/api/connections/${src}/assist/start`, { method: "POST" }); assistOpen(src, r.assistId); } catch (e) { endJob(); toast(tx(e.message), { kind: "err" }); }
 }
-export function assistOpen(src) {
+export function assistOpen(src, id) {
   const c = find(src) || { fields: [] };
   if (AS.value) return;
-  AS.value = { src, label: labelOf(src), fields: c.fields || [], w: 1024, h: 768 };
+  AS.value = { src, id, label: labelOf(src), fields: c.fields || [], w: 1024, h: 768 };
   shot.value = "";
   sheetOpened(closeByBack);
   assistTick();
@@ -151,7 +152,7 @@ async function assistTick() {
   if (!AS.value || busy) return;
   busy = true;
   try {
-    const r = await request("/api/assist/screen?" + Date.now(), { cache: "no-store" });
+    const r = await request("/api/assist/screen?" + Date.now(), { cache: "no-store", headers: idHeader() });
     if (r.status == 409) { assistClose(); toast(ck("toast.assistGone"), { kind: "err" }); return; }
     if (!r.ok) throw 0;
     const u = URL.createObjectURL(await r.blob()), old = shot.value;
@@ -160,8 +161,10 @@ async function assistTick() {
   } catch { /* the next tick tries again */ }
   busy = false;
 }
+const idHeader = () => ({ "x-assist-id": AS.value?.id || "" });
 export async function assistPost(path, body) {
-  try { await data.api("/api/assist/" + path, sendJson("POST", body || {})); if (AS.value) { busy = false; setTimeout(assistTick, 250); } } catch (e) { toast(tx(e.message), { kind: "err" }); }
+  const o = sendJson("POST", body || {});
+  try { await data.api("/api/assist/" + path, { ...o, headers: { ...o.headers, ...idHeader() } }); if (AS.value) { busy = false; setTimeout(assistTick, 250); } } catch (e) { toast(tx(e.message), { kind: "err" }); }
 }
 function assistClose() {
   if (AS.value) { clearInterval(timer); AS.value = null; sheetClosed(closeByBack); }
@@ -173,6 +176,6 @@ function assistClose() {
 }
 // Close (cancel) or "Done · I am logged in".
 export async function assistStop(cancel) {
-  try { await data.api("/api/assist/stop", { method: "POST" }); toast(cancel ? ck("toast.closed") : ck("toast.assistSaved")); } catch (e) { toast(tx(e.message), { kind: "err" }); }
+  try { await data.api("/api/assist/stop", { method: "POST", headers: idHeader() }); toast(cancel ? ck("toast.closed") : ck("toast.assistSaved")); } catch (e) { toast(tx(e.message), { kind: "err" }); }
   assistClose();
 }

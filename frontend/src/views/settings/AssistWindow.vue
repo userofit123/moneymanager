@@ -18,7 +18,7 @@ function click(e) { assistPost("click", at(e)); }
 function wheel(e) { assistPost("scroll", { dy: e.deltaY, ...at(e) }); }
 function send() { if (text.value) { assistPost("type", { text: text.value }); text.value = ""; } }
 // a verification window that was already open when the app started opens again here (watchJobs)
-watch(assistWaiting, async (src) => { if (!src) return; assistWaiting.value = ""; await loadConn(); assistOpen(src); }, { immediate: true });
+watch(assistWaiting, async (w) => { if (!w) return; assistWaiting.value = null; await loadConn(); assistOpen(w.source, w.id); }, { immediate: true });
 </script>
 
 <template>

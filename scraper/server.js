@@ -68,7 +68,8 @@ async function settle(p) {
   try { for (let i = 0; i < 3; i++) { await p.mouse.move(120 + Math.random() * 600, 100 + Math.random() * 400, { steps: 6 }); await new Promise((r) => setTimeout(r, 250 + Math.random() * 300)); } } catch { /* page navigated away */ }
 }
 let busy = false;       // a scrape is running
-let assist = null;      // { company, browser, page, timer }
+let assist = null;      // { company, browser, page, ok, timer }
+let assistStarting = false; // a verification window is opening: a second start is refused, so no browser is left behind
 
 // The message shown to the user: the library's stack trace is cut off (it filled the 200 characters the message used to be limited to, so the network notes after it were lost).
 const scrub = (msg, creds) => Object.values(creds || {}).reduce((m, v) => (v && String(v).length >= 3 ? m.split(String(v)).join("***") : m), String(msg).split(/\n\s+at /)[0].replace(/\s*\n\s*/g, " ")).slice(0, 700);
@@ -234,23 +235,36 @@ async function assistStop() {
 }
 async function assistStart(company, profile) {
   if (busy) throw new Error("A scrape is running");
-  await assistStop();
-  const browser = await launch(company, profile);
-  const page = (await browser.pages())[0] || (await browser.newPage());
-  await look(page); await page.setViewport({ ...VIEW });
-  const url = process.env.TEST_LOGIN_URL || LOGIN_URL[company];
-  // block any page load (this tab, popups, redirects) that leaves the bank's domains. Frames the bank's page loads itself
-  // (a captcha such as Google's or hCaptcha, like images and scripts) are the bank's own choice and load, or the page shows a broken block.
-  const ok = allowedHosts(company);
-  await page.setRequestInterception(true);
-  page.on("request", (rq) => { if (rq.isNavigationRequest() && !rq.frame()?.parentFrame() && !ok(rq.url())) rq.abort("blockedbyclient").catch(() => {}); else rq.continue().catch(() => {}); });
-  browser.on("targetcreated", async (t) => { try { if (t.type() === "page" && t.url() && !ok(t.url())) { const p = await t.page(); if (p) await p.close(); } } catch {} });
-  assist = { company, browser, page, timer: setTimeout(assistStop, ASSIST_IDLE_MS) };
-  // wait for the bank's page itself, not the frames inside it: goto also waits for every frame, so a slow captcha from another site held the window for up to a minute
-  const shown = new Promise((r) => page.once("domcontentloaded", r));
-  const nav = page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
-  await Promise.race([shown, nav]);
-  return { width: VIEW.width, height: VIEW.height };
+  if (assistStarting) throw new Error("A verification window is opening");
+  assistStarting = true;
+  let browser = null;
+  try {
+    await assistStop();
+    browser = await launch(company, profile);
+    // one tab, in front: a tab the profile brings back from last time is closed, so it never takes the focus ("Type my password" needs it)
+    const [page, ...rest] = (await browser.pages()).length ? await browser.pages() : [await browser.newPage()];
+    for (const p of rest) { try { await p.close(); } catch {} }
+    await page.bringToFront();
+    await look(page); await page.setViewport({ ...VIEW });
+    const url = process.env.TEST_LOGIN_URL || LOGIN_URL[company];
+    // block any page load in this tab that leaves the bank's domains, and close pop-up windows to other sites (also one that opens
+    // blank and then goes elsewhere). Frames the bank's page loads itself (a captcha such as Google's or hCaptcha, like images and
+    // scripts) are the bank's own choice and load, or the page shows a broken block; saved passwords are never typed into them ("secret").
+    const ok = allowedHosts(company);
+    await page.setRequestInterception(true);
+    page.on("request", (rq) => { if (rq.isNavigationRequest() && !rq.frame()?.parentFrame() && !ok(rq.url())) rq.abort("blockedbyclient").catch(() => {}); else rq.continue().catch(() => {}); });
+    const shut = async (t) => { try { if (t.type() === "page" && t !== page.target() && !ok(t.url() || "x:")) { const p = await t.page(); if (p) await p.close(); } } catch {} };
+    browser.on("targetcreated", shut); browser.on("targetchanged", shut);
+    assist = { company, browser, page, ok, timer: setTimeout(assistStop, ASSIST_IDLE_MS) };
+    // wait for the bank's page itself, not the frames inside it: goto also waits for every frame, so a slow captcha from another site held the window for up to a minute
+    const shown = new Promise((r) => page.once("domcontentloaded", r));
+    const nav = page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
+    await Promise.race([shown, nav]);
+    return { width: VIEW.width, height: VIEW.height };
+  } catch (e) {
+    if (browser && assist?.browser !== browser) { try { await browser.close(); } catch {} } // it failed before the window was kept: no browser stays behind
+    throw e;
+  } finally { assistStarting = false; }
 }
 const touch = () => { if (assist) { clearTimeout(assist.timer); assist.timer = setTimeout(assistStop, ASSIST_IDLE_MS); } };
 const KEYS = new Set(["Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "Space"]);
@@ -298,6 +312,12 @@ http.createServer(async (req, res) => {
       touch();
       if (act === "click") { await assist.page.mouse.click(Math.round(+b.x), Math.round(+b.y)); return send(200, { ok: true }); }
       if (act === "type") { await assist.page.keyboard.type(String(b.text || "").slice(0, 200), { delay: 25 }); return send(200, { ok: true }); }
+      if (act === "secret") { // a saved password: typed only when the focus is in the bank's own page, never into a box from another site (a captcha)
+        let focused = null;
+        for (const f of assist.page.frames()) { try { if (await f.evaluate(() => document.hasFocus() && document.activeElement?.tagName !== "IFRAME")) { focused = f; break; } } catch { /* a frame that is going away */ } }
+        if (!focused || !/^https?:/.test(focused.url()) || !assist.ok(focused.url())) return send(409, { error: "Click a field on the bank's own page first." });
+        await assist.page.keyboard.type(String(b.text || "").slice(0, 200), { delay: 25 }); return send(200, { ok: true });
+      }
       if (act === "key") { if (!KEYS.has(b.key)) return send(400, { error: "key not allowed" }); await assist.page.keyboard.press(b.key); return send(200, { ok: true }); }
       if (act === "scroll") { // the wheel turns where the pointer is (or mid-page for the arrow buttons): a page that scrolls inside a box only scrolls when the wheel is over it
         const x = b.x == null ? VIEW.width / 2 : +b.x || 0, y = b.y == null ? VIEW.height / 2 : +b.y || 0;

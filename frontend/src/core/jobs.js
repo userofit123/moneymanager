@@ -31,11 +31,11 @@ export async function runJob(source, kind, fn) {
   try { return await fn(); } finally { endJob(); }
 }
 // At start: pick up a job that is already running (started by the schedule or another window) and follow it until it ends.
-// onAssist(source) is called when it is a bank verification window waiting for the person.
+// onAssist(source, id) is called when it is a bank verification window waiting for the person (id: the window's, sent with its requests).
 export async function watchJobs(onAssist) {
   try {
     const j = await getJson("/api/jobs");
-    if (j && j.kind == "assist") { startJob(j.source, "assist", j.since); onAssist?.(j.source); return; }
+    if (j && j.kind == "assist") { startJob(j.source, "assist", j.since); onAssist?.(j.source, j.id); return; }
     if (j && !job.value) {
       startJob(j.source, j.kind, j.since);
       clearInterval(pollT);

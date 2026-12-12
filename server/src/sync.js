@@ -2,6 +2,7 @@
 // A refused login twice in a row locks a source (no more attempts) so an account is never locked by a retry loop.
 // Website trouble makes the automatic sync wait a day before trying that source again (connections.js has the rules).
 import cron from "node-cron";
+import crypto from "node:crypto";
 import { q, tx, audit, bumpRev } from "./db.js";
 import { refreshRates, normCur } from "./fx.js";
 import { ilDate } from "./autodetect.js";
@@ -180,17 +181,18 @@ const labelOf = (id) => connName(id).catch(() => LABELS[baseOf(id)] || id);
 const allIds = async () => [...SOURCE_NAMES, ...(await q("SELECT source FROM credentials")).rows.map((r) => r.source).filter((x) => x.includes("~") && validId(x))];
 
 // Only one connection job (test, sync or device verification) runs at a time, so a bank is never hit twice at once,
-// the scraper is never overloaded, and the browser profile is never opened twice.
+// the scraper is never overloaded, and the browser profile is never opened twice. Each job has its own id: a verification
+// window sends it with every request, so a stale window can never drive, close or "verify" the one that replaced it.
 let job = null;
 export const activeJob = () => {
   if (job?.expires && Date.now() > job.expires) job = null; // a verification window nobody closed
-  return job ? { source: job.source, kind: job.kind, since: job.since, items: job.items || {} } : null;
+  return job ? { id: job.id, source: job.source, kind: job.kind, since: job.since, items: job.items || {} } : null;
 };
 const KIND = { test: "A test", sync: "A sync", assist: "A device verification" };
 const busyResult = () => ({ ok: false, busy: true, job: activeJob(), error: `${KIND[job.kind]} is already running (${job.source === "all" ? "all sources" : LABELS[baseOf(job.source)] || job.source}). Wait for it to finish.` });
 export function acquireJob(source, kind, ttlMs = 0) {
   if (activeJob()) return busyResult();
-  job = { source, kind, since: Date.now(), expires: ttlMs ? Date.now() + ttlMs : null, items: {} };
+  job = { id: crypto.randomUUID(), source, kind, since: Date.now(), expires: ttlMs ? Date.now() + ttlMs : null, items: {} };
   return null;
 }
 // what each connection of the running job is doing: waiting, syncing, done or failed (shown live in the app)

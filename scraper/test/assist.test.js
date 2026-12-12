@@ -6,11 +6,11 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execSync } from "node:child_process";
 
 const CHROME = process.env.PUPPETEER_EXECUTABLE_PATH || "/opt/pw-browsers/chromium";
 const skip = fs.existsSync(CHROME) ? false : "no chromium available";
-let bank, other, otherHits = [], anomaly = false, scraper, profiles, base = "http://127.0.0.1:18111";
+let bank, other, otherHits = [], anomaly = false, boxPage = false, bankTyped = [], scraper, profiles, base = "http://127.0.0.1:18111";
 
 const page = (body) => `<!doctype html><meta charset=utf-8><body style="margin:0;font:16px sans-serif">${body}`;
 before(async () => {
@@ -21,6 +21,9 @@ before(async () => {
     const go = (to, h = {}) => { res.writeHead(302, { location: to, ...h }); res.end(); };
     // a bot-check page like Max's "anomaly detected": a fixed bar on top, the page scrolls inside a box, the captcha is a frame from another site
     if (req.url === "/login" && req.method === "GET" && anomaly) return html(`<div style="position:fixed;top:0;left:0;right:0;height:80px;background:#eee">Anomaly detected <a href="http://localhost:18113/away" style="position:absolute;left:300px;top:10px;width:100px;height:40px;display:block">away</a></div><div style="position:absolute;top:80px;bottom:0;left:0;right:0;overflow:auto" onscroll="if (this.scrollTop > 200) history.replaceState(null, '', '/scrolled')"><div style="height:3000px;padding-top:900px"><iframe src="http://localhost:18113/captcha" style="width:300px;height:80px"></iframe></div></div>`);
+    // a login page with a box from another site (like a captcha) that has a text field of its own: whatever each field holds is reported to its own site
+    if (req.url === "/login" && req.method === "GET" && boxPage) return html(`<input oninput="fetch('/typed?v=' + encodeURIComponent(this.value))" style="position:absolute;left:20px;top:20px;width:200px;height:30px"><iframe src="http://localhost:18113/box" style="position:absolute;left:20px;top:100px;width:300px;height:80px;border:0"></iframe>`);
+    if (req.url.startsWith("/typed?")) { bankTyped.push(new URL(req.url, "http://x").searchParams.get("v")); res.writeHead(204); return res.end(); }
     if (req.url === "/login" && req.method === "GET") return html(`<form method=post action=/login><input name=u autofocus style="position:absolute;left:20px;top:20px;width:200px"><input name=p type=password style="position:absolute;left:20px;top:60px;width:200px"><button style="position:absolute;left:20px;top:100px">Login</button></form>`);
     if (req.url === "/login") return go(trusted ? "/home" : "/otp");
     if (req.url === "/otp" && req.method === "GET") return html(`<p style="position:absolute;top:0;left:20px">Enter the code we sent you (SMS)</p><form method=post action=/otp><input name=code style="position:absolute;left:20px;top:60px;width:200px;height:30px"><input type=checkbox name=remember style="position:absolute;left:20px;top:120px;width:30px;height:30px"><button style="position:absolute;left:20px;top:180px;width:100px;height:40px">Send</button></form>`);
@@ -30,7 +33,11 @@ before(async () => {
   });
   await new Promise((r) => bank.listen(18111, "127.0.0.1", r));
   // the captcha site answers slowly, as a real one can: the window must not wait for it
-  other = http.createServer((req, res) => { otherHits.push(req.url); setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end(page("<input type=checkbox> I am not a robot")); }, req.url === "/captcha" ? 8000 : 0); });
+  other = http.createServer((req, res) => {
+    otherHits.push(req.url);
+    if (req.url === "/box") { res.writeHead(200, { "content-type": "text/html" }); return res.end(page(`<input oninput="fetch('/typed?v=' + encodeURIComponent(this.value))" style="position:absolute;left:0;top:0;width:200px;height:30px">`)); }
+    setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end(page("<input type=checkbox> I am not a robot")); }, req.url === "/captcha" ? 8000 : 0);
+  });
   await new Promise((r) => other.listen(18113, "127.0.0.1", r));
   profiles = fs.mkdtempSync(path.join(os.tmpdir(), "profiles-"));
   scraper = spawn("node", ["server.js"], {
@@ -124,3 +131,37 @@ test("a bot-check page: the captcha frame from another site loads, the page scro
   } finally { anomaly = false; await call("POST", "/assist/stop"); }
 });
 
+
+test("a saved password is typed only into the bank's own page, never into a box from another site", { skip, timeout: 60000 }, async () => {
+  boxPage = true; bankTyped = []; otherHits = [];
+  try {
+    assert.equal((await call("POST", "/assist/start", { company: "max" })).status, 200);
+    for (let i = 0; i < 20 && !otherHits.includes("/box"); i++) await wait(150);
+    await wait(1500); // the box is drawn
+    await call("POST", "/assist/click", { x: 60, y: 115 }); // the field inside the other site's box
+    const refused = await call("POST", "/assist/secret", { text: "pw-secret" });
+    assert.equal(refused.status, 409); assert.equal(refused.body.error, "Click a field on the bank's own page first.");
+    await call("POST", "/assist/type", { text: "q" }); // plain typing still reaches the box (that is how you answer a captcha)
+    await wait(400);
+    assert.ok(otherHits.some((u) => u === "/typed?v=q"), "plain typing did not reach the box");
+    await call("POST", "/assist/click", { x: 60, y: 35 }); // the bank's own field
+    assert.equal((await call("POST", "/assist/secret", { text: "pw-secret" })).status, 200);
+    await wait(400);
+    assert.ok(bankTyped.includes("pw-secret"), "the password was not typed into the bank's field");
+    assert.ok(!otherHits.some((u) => /pw|secret/.test(u)), "the password reached the other site");
+  } finally { boxPage = false; await call("POST", "/assist/stop"); }
+});
+
+// the browsers this scraper started (main processes only, not their helpers)
+const browsers = () => {
+  try { return execSync(`ps -o args= --ppid ${scraper.pid}`, { encoding: "utf8" }).split("\n").filter((l) => /chrom/i.test(l) && !/--type=/.test(l)).length; } catch { return 0; }
+};
+test("two starts at once open one window and refuse the other, leaving no browser behind", { skip, timeout: 60000 }, async () => {
+  const [a, b] = await Promise.all([call("POST", "/assist/start", { company: "max" }), call("POST", "/assist/start", { company: "max" })]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 500]);
+  assert.match((a.status === 500 ? a : b).body.error, /verification window is opening/);
+  assert.equal(browsers(), 1);
+  await call("POST", "/assist/stop");
+  await wait(500);
+  assert.equal(browsers(), 0);
+});

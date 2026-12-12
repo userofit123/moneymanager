@@ -219,22 +219,27 @@ app.get("/api/jobs", wrap(async (_req, res) => res.set("Cache-Control", "no-stor
 // ---------- assisted login: verify this device by hand (log in, enter the bank's code, tick "remember this device") ----------
 // An open window asks for a new picture every second. Without one for ASSIST_TTL the verification ends (the scraper closes its
 // browser a minute sooner); without one for ASSIST_GONE it counts as closed without saying so, and a new verification may replace it.
+// Every request from the window carries the id its start returned (x-assist-id): a window that was replaced is refused, so it can
+// never drive, close or "verify" another bank's verification.
 const ASSIST_TTL = 4 * 60 * 1000, ASSIST_GONE = 20 * 1000;
-let assistSeen = 0;
+let assistSeen = 0, assistStarting = false;
 const assistJob = () => { const j = activeJob(); return j && j.kind === "assist" ? j : null; };
-const needAssist = (res) => { const j = assistJob(); if (!j) { res.status(409).json({ error: "No verification window is open." }); return null; } assistSeen = Date.now(); extendJob(ASSIST_TTL); return j; };
+const needAssist = (req, res) => { const j = assistJob(); if (!j || req.get("x-assist-id") !== j.id) { res.status(409).json({ error: "No verification window is open." }); return null; } assistSeen = Date.now(); extendJob(ASSIST_TTL); return j; };
 const assistErr = (e) => String(e.message || e).slice(0, 160);
 app.post("/api/connections/:source/assist/start", wrap(async (req, res) => {
   const src = req.params.source;
   if (!validId(src) || !ASSIST_BANKS.includes(baseOf(src))) return res.status(404).json({ error: "Not available for this source" });
   if (!(await getCreds(src))) return res.status(400).json({ error: "Save the login first." });
   const old = assistJob();
-  if (old && (old.source === src || Date.now() - assistSeen > ASSIST_GONE)) releaseJob("assist"); // the same bank again, or a window nobody watches: start over (the scraper closes the old browser first)
+  // the same bank again, or a window nobody watches: start over (the scraper closes the old browser first). Never while one is still opening: a second start is refused as busy.
+  if (old && !assistStarting && (old.source === src || Date.now() - assistSeen > ASSIST_GONE)) releaseJob("assist");
   const busy = acquireJob(src, "assist", ASSIST_TTL);
   if (busy) return res.status(409).json(busy);
-  assistSeen = Date.now();
-  try { const r = await scraperAssist("start", { company: baseOf(src), profile: src }); assistSeen = Date.now(); res.json(r); }
-  catch (e) { releaseJob("assist"); res.status(502).json({ error: "The scraper could not open the bank page: " + assistErr(e) }); }
+  const mine = activeJob().id;
+  assistSeen = Date.now(); assistStarting = true;
+  try { const r = await scraperAssist("start", { company: baseOf(src), profile: src }); assistSeen = Date.now(); res.json({ ...r, assistId: mine }); }
+  catch (e) { if (activeJob()?.id === mine) releaseJob("assist"); res.status(502).json({ error: "The scraper could not open the bank page: " + assistErr(e) }); }
+  finally { assistStarting = false; }
 }));
 app.get("/api/connections/:source/shot", wrap(async (req, res) => {
   const src = req.params.source;
@@ -242,26 +247,28 @@ app.get("/api/connections/:source/shot", wrap(async (req, res) => {
   try { res.set("Content-Type", "image/jpeg").set("Cache-Control", "no-store").send(await scraperLastShot(baseOf(src), src)); }
   catch { res.status(404).json({ error: "No screenshot of a failed login is kept yet." }); }
 }));
-app.get("/api/assist/screen", wrap(async (_req, res) => {
-  if (!needAssist(res)) return;
+app.get("/api/assist/screen", wrap(async (req, res) => {
+  if (!needAssist(req, res)) return;
   try { res.set("Content-Type", "image/jpeg").set("Cache-Control", "no-store").send(await scraperAssist("screen", null, { raw: true })); }
   catch { res.status(409).json({ error: "The verification window closed." }); }
 }));
 const num = (v) => Number.isFinite(+v) ? +v : 0;
-app.post("/api/assist/click", json, wrap(async (req, res) => { if (needAssist(res)) res.json(await scraperAssist("click", { x: num(req.body?.x), y: num(req.body?.y) })); }));
-app.post("/api/assist/type", json, wrap(async (req, res) => { if (needAssist(res)) res.json(await scraperAssist("type", { text: String(req.body?.text || "").slice(0, 200) })); }));
-app.post("/api/assist/key", json, wrap(async (req, res) => { if (needAssist(res)) { try { res.json(await scraperAssist("key", { key: String(req.body?.key || "") })); } catch (e) { res.status(400).json({ error: assistErr(e) }); } } }));
-app.post("/api/assist/scroll", json, wrap(async (req, res) => { if (needAssist(res)) res.json(await scraperAssist("scroll", { dy: num(req.body?.dy), ...(req.body?.x != null && { x: num(req.body.x), y: num(req.body?.y) }) })); }));
-// type one of your saved credentials into the focused field. The value goes server to scraper only; the browser never receives it.
+app.post("/api/assist/click", json, wrap(async (req, res) => { if (needAssist(req, res)) res.json(await scraperAssist("click", { x: num(req.body?.x), y: num(req.body?.y) })); }));
+app.post("/api/assist/type", json, wrap(async (req, res) => { if (needAssist(req, res)) res.json(await scraperAssist("type", { text: String(req.body?.text || "").slice(0, 200) })); }));
+app.post("/api/assist/key", json, wrap(async (req, res) => { if (needAssist(req, res)) { try { res.json(await scraperAssist("key", { key: String(req.body?.key || "") })); } catch (e) { res.status(400).json({ error: assistErr(e) }); } } }));
+app.post("/api/assist/scroll", json, wrap(async (req, res) => { if (needAssist(req, res)) res.json(await scraperAssist("scroll", { dy: num(req.body?.dy), ...(req.body?.x != null && { x: num(req.body.x), y: num(req.body?.y) }) })); }));
+// type one of your saved credentials into the focused field. The value goes server to scraper only; the app never receives it.
+// The scraper types it only when the focus is in the bank's own page, never into a box from another site (such as a captcha).
 app.post("/api/assist/credential", json, wrap(async (req, res) => {
-  const j = needAssist(res); if (!j) return;
+  const j = needAssist(req, res); if (!j) return;
   const creds = await getCreds(j.source), f = String(req.body?.field || "");
   if (!creds || !FIELDS[baseOf(j.source)].some((x) => x.k === f) || !creds[f]) return res.status(400).json({ error: "No such saved field." });
-  await scraperAssist("type", { text: creds[f] });
+  try { await scraperAssist("secret", { text: creds[f] }); } catch (e) { return res.status(409).json({ error: assistErr(e) }); }
   res.json({ ok: true });
 }));
-app.post("/api/assist/stop", wrap(async (_req, res) => {
+app.post("/api/assist/stop", wrap(async (req, res) => {
   const j = assistJob();
+  if (j && req.get("x-assist-id") !== j.id) return res.status(409).json({ error: "No verification window is open." }); // a stale window: the newer one stays open
   try { await scraperAssist("stop", {}); } catch {}
   if (j) { releaseJob("assist"); await unlock(j.source); await markAssisted(j.source); await audit(null, "Login verified", `${j.source}: browser profile saved for later automatic logins`, "You"); }
   res.json({ ok: true });
