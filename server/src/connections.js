@@ -1,7 +1,8 @@
 // Source credentials: stored encrypted, write-only from the browser (never returned), scrubbed from every message.
-// Lock-out guard (spec section 9): logins the bank refuses twice in a row (three times for Wise), or a bank asking for a
-// one-time code, stop all further attempts until the user unlocks, so the bank never locks the account. Trouble on the bank's
-// website does not count as a refused login: the automatic sync waits a day after 2 such failures in a row, and 4 lock it.
+// Lock-out guard (spec section 9): two failed logins in a row (three for Wise), or a bank asking for a one-time code, stop all
+// further attempts until the user unlocks. A failed login is one the bank refused, or one that broke off in a way a wrong
+// password can also cause. Only failures that certainly were not a login attempt (failKind "site") do not count: after 2 of
+// those in a row the automatic sync waits a day, and 4 lock it. Many banks block an account after about 3 wrong passwords.
 import { q, tx } from "./db.js";
 import { encrypt, decrypt, scrub } from "./secrets.js";
 import { failKind } from "./syncFailNotice.js";
@@ -177,7 +178,7 @@ export async function recordResult(source, ok, error, creds) {
     return false;
   }
   const msg = scrub(error, Object.values(creds || {}));
-  const kind = failKind(msg), refused = kind === "login" || kind === "bank" ? 1 : 0;
+  const kind = failKind(msg), refused = kind === "login" || kind === "bank" || kind === "unsure" ? 1 : 0;
   const r = (await q(
     `INSERT INTO source_state (source,consecutive_failures,login_failures,last_error,failed_at) VALUES ($1,1,$3,$2,now())
      ON CONFLICT (source) DO UPDATE SET consecutive_failures=source_state.consecutive_failures+1,

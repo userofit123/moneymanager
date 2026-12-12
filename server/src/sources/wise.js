@@ -7,7 +7,8 @@
 const BASE = process.env.WISE_API || "https://api.wise.com";
 
 async function api(path, token) {
-  const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${token}` } });
+  // every error names Wise, so a network problem is never taken for a refused token (only HTTP 401/403 is one)
+  const r = await fetch(BASE + path, { headers: { Authorization: `Bearer ${token}` } }).catch((e) => { throw new Error(`Wise ${path.split("?")[0]}: ${e.message}`); });
   if (!r.ok) throw Object.assign(new Error(`Wise ${path.split("?")[0]}: HTTP ${r.status}`), { status: r.status });
   return r.json();
 }

@@ -118,6 +118,7 @@ const RUN = {
   async wise(creds, opts = {}, ctx = { id: "wise", name: "Wise" }) {
     const days = opts.days || ((await firstTime(ctx.id)) ? await getSet("sync_first_days", HISTORY_DAYS) : await getSet("sync_routine_days", 30));
     const w = await fetchWise(creds.token, { days });
+    ctx.fetched = true; // the login worked: a failure from here on is the app's own, never a refused login
     let added = 0;
     for (const b of w.balances) {
       const a = await tx((c) => account(c, ctx.name, b.currency, { kind: "wallet", source: ctx.id, subtitle: `${b.currency} balance` }));
@@ -133,6 +134,7 @@ const RUN = {
     const backfill = (await q("SELECT 1 FROM settings WHERE key=$1", [flag])).rowCount > 0;
     const days = opts.days || ((await firstTime(ctx.id)) || backfill ? await getSet("sync_first_days", HISTORY_DAYS) : await getSet("sync_routine_days", 30));
     const res = await scrape(key, creds, days, ctx.id);
+    ctx.fetched = true; // the login worked: a failure from here on is the app's own, never a refused login
     let added = 0, seen = 0, oldest = null;
     const accs = res.accounts || [], split = accs.length > 1; // one login can hold several cards or accounts: each gets its own
     const taken = new Set();
@@ -212,8 +214,9 @@ async function syncInner(name, opts = {}) {
   if (await isLocked(name)) { setItem(name, { state: "failed", msg: "locked after failed attempts" }); return { ok: false, locked: true, error: `${label} is locked after failed attempts. Check the credentials, then unlock it in Settings.` }; }
   setItem(name, { state: "syncing", at: Date.now() });
   const run = await q("INSERT INTO sync_runs (source,origin) VALUES ($1,$2) RETURNING id", [name, opts.origin || "manual"]);
+  const ctx = { id: name, name: label };
   try {
-    const res = await RUN[baseOf(name)](creds, opts, { id: name, name: label });
+    const res = await RUN[baseOf(name)](creds, opts, ctx);
     await q("UPDATE sync_runs SET finished_at=now(), ok=true, added=$2, message=$3, days=$4, seen=$5, oldest=$6 WHERE id=$1", [run.rows[0].id, res.added, res.message || "", res.days ?? null, res.seen ?? null, res.oldest || null]);
     await recordResult(name, true);
     await clearNotified(`fail:${name}`);
@@ -222,7 +225,7 @@ async function syncInner(name, opts = {}) {
     setItem(name, { state: "done", added: res.added || 0 });
     return { ok: true, ...res };
   } catch (e) {
-    const msg = scrub(e.message || e, Object.values(creds)); // never include credentials
+    const msg = (ctx.fetched ? "AFTER_LOGIN: " : "") + scrub(e.message || e, Object.values(creds)); // never include credentials
     await q("UPDATE sync_runs SET finished_at=now(), ok=false, message=$2 WHERE id=$1", [run.rows[0].id, msg]);
     await logError({ source: "sync", action: `Sync ${label} (${opts.origin || "manual"})`, error: e, message: msg, scrub: Object.values(creds), context: { connection: name, origin: opts.origin || "manual", days: opts.days || null } });
     const locked = await recordResult(name, false, msg, creds);

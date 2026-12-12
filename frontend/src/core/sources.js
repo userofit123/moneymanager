@@ -30,7 +30,7 @@ export function friendlyErr(e) {
   }
   // the same plain words as the phone alert; the raw error stays in Past syncs and Problems and support
   const k = failKind(e);
-  return k ? { otp: () => t("al.feOtp"), login: () => t("sync.fLogin"), bank: () => t("sync.fBank"), site: () => t("sync.fSite") }[k]() : tx(e);
+  return k ? { otp: () => t("al.feOtp"), login: () => t("sync.fLogin"), unsure: () => t("sync.fUnsure"), bank: () => t("sync.fBank"), site: () => t("sync.fSite") }[k]() : tx(e);
 }
 
 export const sources = computed(() => {

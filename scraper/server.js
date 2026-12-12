@@ -174,17 +174,21 @@ async function freshLogin(p, company, go, args, res, net) {
 
 // An empty reply to the very first request (ValidateIdData) means the bank's bot protection had not let the page through yet. Nothing was checked
 // against the bank, so no login attempt was used: wait a little and try once more in a fresh browser before giving up.
+// Error messages start with NO_LOGIN: (the password never reached the bank) or AFTER_LOGIN: (the bank had accepted the login) when that is
+// certain, so the app does not count them as refused logins (server/src/syncFailNotice.js failKind). Anything else may be a refused login.
+const emptyReply = (e) => /ValidateIdData/.test(String(e && e.message)) && /parse error|Unexpected end of JSON/i.test(String(e.message));
 async function scrape(company, credentials, startDate, profile) {
   try { return await scrapeOnce(company, credentials, startDate, profile); }
   catch (e) {
-    if (!/ValidateIdData/.test(String(e && e.message)) || !/parse error|Unexpected end of JSON/i.test(String(e.message))) throw e;
+    if (!emptyReply(e)) throw e;
     await new Promise((r) => setTimeout(r, 20000));
-    return scrapeOnce(company, credentials, startDate, profile);
+    try { return await scrapeOnce(company, credentials, startDate, profile); }
+    catch (e2) { if (emptyReply(e2)) e2.message = "NO_LOGIN: " + e2.message; throw e2; }
   }
 }
 async function scrapeOnce(company, credentials, startDate, profile) {
   if (assist) throw new Error("A verification window is open. Finish or cancel it first.");
-  let page = null, browser = null, snap = null, snapTimer = null;
+  let page = null, browser = null, snap = null, snapTimer = null, loggedIn = false;
   const frames = []; // every picture taken during this attempt, written to disk only if it fails
   const net = [];
   // The library closes its page when a step fails, so a screenshot taken in the catch below can come back empty. Keep the latest picture of the page while it runs.
@@ -197,6 +201,7 @@ async function scrapeOnce(company, credentials, startDate, profile) {
       viewportSize: { ...VIEW },
       preparePage: async (p) => { page = p; clearInterval(snapTimer); snapTimer = setInterval(() => grab(p), 1500); p.on("framenavigated", () => setTimeout(() => grab(p), 700)); watchNet(p, net); await look(p); const go = p.goto.bind(p); p.goto = async (...a) => { let r = await go(...a); await settle(p); r = await freshLogin(p, company, go, a, r, net); return r; }; },
     });
+    s.onProgress((_, p) => { if (p && p.type === "LOGIN_SUCCESS") loggedIn = true; }); // the bank accepted the login: what fails after it is not a refused login
     const r = await s.scrape(credentials);
     if (!r.success) throw new Error(`${r.errorType || "error"}: ${r.errorMessage || "login failed"}${netNote(net, page)}`);
     return { success: true, accounts: r.accounts };
@@ -213,6 +218,7 @@ async function scrapeOnce(company, credentials, startDate, profile) {
     // opt-in diagnostics: the same screenshot saved to /debug
     if (DEBUG && page) { try { await page.screenshot({ path: `/debug/${company}.png` }); console.log(`debug screenshot: /debug/${company}.png (${page.url().split("?")[0]})`); } catch {} }
     if (e && e.message && net.length && !/ · stopped on:/.test(e.message)) e.message += netNote(net, page);
+    if (loggedIn && e && e.message) e.message = "AFTER_LOGIN: " + e.message;
     throw e;
   } finally {
     clearInterval(snapTimer);

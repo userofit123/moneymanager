@@ -59,7 +59,7 @@ test("two refused logins in a row lock a source, a success or an unlock clears i
   await saveCreds("isracard", { id: "123456789", card6Digits: "123456", password: "pw-isracard" });
   assert.equal(await recordResult("isracard", false, "INVALID_PASSWORD: bad login pw-isracard", { password: "pw-isracard" }), false);
   assert.equal(await isLocked("isracard"), false);
-  assert.equal(await recordResult("isracard", false, "TIMEOUT: the page did not load", {}), false); // website trouble between them
+  assert.equal(await recordResult("isracard", false, "AFTER_LOGIN: TIMEOUT: the page did not load", {}), false); // not a login attempt, between them
   assert.equal(await recordResult("isracard", false, "INVALID_PASSWORD: bad login", {}), true); // still the second refused login
   assert.equal(await isLocked("isracard"), true);
   const err = (await q("SELECT last_error FROM source_state WHERE source='isracard'")).rows[0].last_error;
@@ -70,24 +70,81 @@ test("two refused logins in a row lock a source, a success or an unlock clears i
   await recordResult("isracard", true);
 });
 
-test("website trouble never locks before 4 failures in a row, and the automatic sync waits a day after 2", async () => {
+test("failures that were not a login attempt never lock before 4 in a row, and the automatic sync waits a day after 2", async () => {
   const { isResting } = await import("../src/connections.js");
   await saveCreds("visaCal", { username: "someone", password: "pw-cal" });
-  assert.equal(await recordResult("visaCal", false, "TIMEOUT: the page did not load", {}), false);
+  assert.equal(await recordResult("visaCal", false, "NO_LOGIN: another scrape is running", {}), false);
   assert.equal(await isResting("visaCal"), false);
-  assert.equal(await recordResult("visaCal", false, "GENERIC: something went wrong", {}), false);
+  assert.equal(await recordResult("visaCal", false, "AFTER_LOGIN: GENERIC: something went wrong", {}), false);
   assert.equal(await isResting("visaCal"), true); // waits a day before the next automatic try
   await q("UPDATE source_state SET failed_at = now() - interval '25 hours' WHERE source='visaCal'");
   assert.equal(await isResting("visaCal"), false); // a day later it tries again by itself
-  assert.equal(await recordResult("visaCal", false, "fetch failed", {}), false);
+  assert.equal(await recordResult("visaCal", false, "NO_LOGIN: the scraper could not be reached (ECONNREFUSED)", {}), false);
   assert.equal(await isLocked("visaCal"), false);
-  assert.equal(await recordResult("visaCal", false, "TIMEOUT: again", {}), true); // the fourth in a row locks it
+  assert.equal(await recordResult("visaCal", false, "AFTER_LOGIN: TIMEOUT: again", {}), true); // the fourth in a row locks it
   await recordResult("visaCal", true); // a success clears the count and the wait
   assert.equal(await isLocked("visaCal"), false);
   assert.equal(await isResting("visaCal"), false);
   assert.equal(await recordResult("visaCal", false, "CHANGE_PASSWORD: x", {}), false);
   assert.equal(await recordResult("visaCal", false, "ACCOUNT_BLOCKED: x", {}), true); // the bank asking for a new password counts like a refused login
   await unlock("visaCal");
+});
+
+test("a login that broke off counts like a refused one: GENERAL_ERROR or a timeout during the login locks at the second", async () => {
+  await saveCreds("amex", { id: "123456789", card6Digits: "123456", password: "pw-amex" });
+  assert.equal(await recordResult("amex", false, "GENERAL_ERROR: unknown page after the login form", {}), false);
+  assert.equal(await recordResult("amex", false, "TIMEOUT: waiting for the page after the login", {}), true); // the second failed login
+  assert.equal(await isLocked("amex"), true);
+  await unlock("amex");
+  assert.equal(await recordResult("amex", false, "GENERIC: login() threw after the password was sent", {}), false);
+  assert.equal(await recordResult("amex", false, "INVALID_PASSWORD: x", {}), true); // mixed kinds count together
+  await unlock("amex");
+});
+
+test("failures that certainly were not a login attempt never count toward the 2 failed logins", async () => {
+  await saveCreds("max", { username: "someone", password: "pw-max" });
+  assert.equal(await recordResult("max", false, "AFTER_LOGIN: TIMEOUT: the transactions page did not load", {}), false);
+  assert.equal(await recordResult("max", false, "NO_LOGIN: another scrape is running", {}), false);
+  assert.equal(await recordResult("max", false, "GENERAL_ERROR: x", {}), false); // only the first failed login so far
+  assert.equal(await isLocked("max"), false);
+  assert.equal(await recordResult("max", false, "NO_LOGIN: the scraper could not be reached (ECONNREFUSED)", {}), true); // the fourth failure in a row
+  await unlock("max");
+});
+
+test("Wise locks on the third HTTP 401, and its network errors are not refused tokens", async () => {
+  await saveCreds("wise", { token: "tok-wise" });
+  assert.equal(await recordResult("wise", false, "Wise /v2/profiles: HTTP 401", {}), false);
+  assert.equal(await recordResult("wise", false, "Wise /v2/profiles: fetch failed", {}), false);
+  assert.equal(await recordResult("wise", false, "Wise /v2/profiles: HTTP 401", {}), false);
+  assert.equal(await isLocked("wise"), false);
+  assert.equal(await recordResult("wise", false, "Wise /v2/profiles: HTTP 401", {}), true); // the third refused token
+  await unlock("wise");
+});
+
+test("migration 033 lifts only locks whose last error was certainly not a login attempt, and those wait a day", async () => {
+  const fs = await import("node:fs");
+  const sql = fs.readFileSync(new URL("../migrations/033_lock_by_kind.sql", import.meta.url), "utf8");
+  const rows = [ // source, failures in a row, last error: locked by the old rule (any 2 failures in a row)
+    ["hapoalim", 2, "GENERAL_ERROR: unknown page"], ["leumi", 2, "TIMEOUT: x"], ["discount", 2, "GENERIC: x"], ["mizrahi", 2, "INVALID_PASSWORD: x"],
+    ["union", 1, "OTP_REQUIRED: x"], ["yahav", 2, "fetch failed"], ["massad", 2, "NO_LOGIN: another scrape is running"],
+    ["beinleumi", 2, "A verification window is open. Finish or cancel it first."], ["wise", 2, "Wise /v2/profiles: HTTP 500"],
+    ["wise~2", 2, "Wise /v2/profiles: HTTP 401"], ["visaCal", 4, "AFTER_LOGIN: x"],
+  ];
+  for (const [s, n, e] of rows) await q("INSERT INTO source_state (source,consecutive_failures,last_error,locked) VALUES ($1,$2,$3,TRUE) ON CONFLICT (source) DO UPDATE SET consecutive_failures=$2, last_error=$3, locked=TRUE, login_failures=0, failed_at=NULL", [s, n, e]);
+  await q("INSERT INTO source_state (source,consecutive_failures,last_error,locked) VALUES ('isracard',1,'TIMEOUT: x',FALSE) ON CONFLICT (source) DO UPDATE SET consecutive_failures=1, last_error='TIMEOUT: x', locked=FALSE, login_failures=0");
+  await q(sql);
+  const st = Object.fromEntries((await q("SELECT source, locked, login_failures, failed_at FROM source_state")).rows.map((r) => [r.source, r]));
+  for (const s of ["hapoalim", "leumi", "discount", "mizrahi", "union", "yahav", "wise~2", "visaCal"]) assert.equal(st[s].locked, true, s);
+  for (const s of ["massad", "beinleumi", "wise"]) {
+    assert.equal(st[s].locked, false, s);
+    assert.ok(st[s].failed_at && Date.now() - new Date(st[s].failed_at) < 60000, s); // waits a day from now
+    assert.equal(st[s].login_failures, 1, s); // the failure before it may have been a refused login
+  }
+  const { isResting } = await import("../src/connections.js");
+  assert.equal(await isResting("massad"), true);
+  assert.equal(st.isracard.login_failures, 1); // an earlier timeout is not forgotten: one more failed login locks it
+  assert.equal(await recordResult("isracard", false, "GENERAL_ERROR: x", {}), true);
+  assert.equal(await recordResult("massad", false, "TIMEOUT: x", {}), true);
 });
 
 test("bank CSV: English and Hebrew headers, card charges positive, debit/credit columns", () => {
