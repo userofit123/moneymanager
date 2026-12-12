@@ -385,6 +385,26 @@ test("device verification: one window at a time, drives the scraper, never revea
   assert.ok(c.assistedAt);
 });
 
+test("device verification: a window closed without saying so never blocks a new one", async (t) => {
+  globalThis.__assist = [];
+  assert.equal((await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X })).status, 200);
+  // the same bank again (its window was closed without ending it): a new window replaces the old one
+  assert.equal((await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X })).status, 200);
+  assert.equal(globalThis.__assist.filter((a) => a.startsWith("start")).length, 2);
+  // another bank while this window is still being watched: refused
+  await fetch(base + "/api/assist/screen", { headers: { cookie } });
+  assert.equal((await call("POST", "/api/connections/max/assist/start", { cookie, headers: X })).status, 409);
+  // nobody has looked at it for 25 seconds (the tab was closed): another bank may replace it
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(25 * 1000);
+  assert.equal((await call("POST", "/api/connections/max/assist/start", { cookie, headers: X })).status, 200);
+  assert.equal((await call("GET", "/api/jobs", { cookie })).body.source, "max");
+  // left alone, it ends by itself after 4 minutes, so syncs can run again
+  t.mock.timers.tick(4 * 60 * 1000 + 1000);
+  assert.equal((await call("GET", "/api/jobs", { cookie })).body, null);
+  t.mock.timers.reset();
+});
+
 test("an uploaded PDF can be viewed again; bad ids are a clean 404", async () => {
   await q("INSERT INTO transactions (date,description,amount) VALUES ('2026-10-01','Receipt test',-5)");
   const id = (await q("SELECT max(id) AS id FROM transactions")).rows[0].id;

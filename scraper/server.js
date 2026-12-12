@@ -48,7 +48,7 @@ const PROFILE_DIR = process.env.PROFILE_DIR || "/profiles";
 const DEBUG = process.env.SCRAPER_DEBUG === "1";
 const UA = process.env.SCRAPER_UA || "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const VIEW = { width: 1024, height: 768 };
-const ASSIST_IDLE_MS = +process.env.ASSIST_IDLE_MS || 10 * 60 * 1000;
+const ASSIST_IDLE_MS = +process.env.ASSIST_IDLE_MS || 3 * 60 * 1000; // an open window asks for a picture every second; one nobody watches closes after this
 
 const SHOT_DIR = process.env.SHOT_DIR || path.join(process.env.PROFILE_DIR || "/profiles", "_failed-logins"); // the last failed login of each bank is also kept here as a picture (one file per bank, replaced by the next failure)
 const shotFile = (name) => path.join(SHOT_DIR, name.replace(/[^A-Za-z0-9_~-]/g, "_") + ".jpg");
@@ -239,10 +239,11 @@ async function assistStart(company, profile) {
   const page = (await browser.pages())[0] || (await browser.newPage());
   await look(page); await page.setViewport({ ...VIEW });
   const url = process.env.TEST_LOGIN_URL || LOGIN_URL[company];
-  // block any page load (this tab, popups, redirects) that leaves the bank's domains; images/scripts the page itself loads are unaffected
+  // block any page load (this tab, popups, redirects) that leaves the bank's domains. Frames the bank's page loads itself
+  // (a captcha such as Google's or hCaptcha, like images and scripts) are the bank's own choice and load, or the page shows a broken block.
   const ok = allowedHosts(company);
   await page.setRequestInterception(true);
-  page.on("request", (rq) => { if (rq.isNavigationRequest() && !ok(rq.url())) rq.abort("blockedbyclient").catch(() => {}); else rq.continue().catch(() => {}); });
+  page.on("request", (rq) => { if (rq.isNavigationRequest() && !rq.frame()?.parentFrame() && !ok(rq.url())) rq.abort("blockedbyclient").catch(() => {}); else rq.continue().catch(() => {}); });
   browser.on("targetcreated", async (t) => { try { if (t.type() === "page" && t.url() && !ok(t.url())) { const p = await t.page(); if (p) await p.close(); } } catch {} });
   assist = { company, browser, page, timer: setTimeout(assistStop, ASSIST_IDLE_MS) };
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
@@ -295,7 +296,11 @@ http.createServer(async (req, res) => {
       if (act === "click") { await assist.page.mouse.click(Math.round(+b.x), Math.round(+b.y)); return send(200, { ok: true }); }
       if (act === "type") { await assist.page.keyboard.type(String(b.text || "").slice(0, 200), { delay: 25 }); return send(200, { ok: true }); }
       if (act === "key") { if (!KEYS.has(b.key)) return send(400, { error: "key not allowed" }); await assist.page.keyboard.press(b.key); return send(200, { ok: true }); }
-      if (act === "scroll") { await assist.page.mouse.wheel({ deltaY: Math.max(-1500, Math.min(1500, +b.dy || 0)) }); return send(200, { ok: true }); }
+      if (act === "scroll") { // the wheel turns where the pointer is (or mid-page for the arrow buttons): a page that scrolls inside a box only scrolls when the wheel is over it
+        const x = b.x == null ? VIEW.width / 2 : +b.x || 0, y = b.y == null ? VIEW.height / 2 : +b.y || 0;
+        await assist.page.mouse.move(Math.round(x), Math.round(y));
+        await assist.page.mouse.wheel({ deltaY: Math.max(-1500, Math.min(1500, +b.dy || 0)) }); return send(200, { ok: true });
+      }
       return send(404, { error: "not found" });
     }
     if (req.method !== "POST" || route !== "/scrape") return send(404, { error: "not found" });

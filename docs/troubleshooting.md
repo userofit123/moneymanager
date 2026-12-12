@@ -42,7 +42,8 @@ Some banks (Hapoalim, for one) text you a code on a device they do not recognise
 
 1. **Settings → Connections →** the bank **→ Verify this device**.
 2. A live view of the scraper's browser opens (it can only open that bank's own websites). Click the page to focus a field. Use **Type my user code / password** to fill your saved login without it passing through this page, type the code in the box and press **Send**, and tick the bank's **remember this device** option if it has one.
-3. When you reach your account, press **Done**, then **Test connection**.
+3. If the bank shows a captcha (a "prove you are a person" or "anomaly detected" page), solve it in the same window. Scroll with the mouse wheel over the page or the ▲ ▼ buttons.
+4. When you reach your account, press **Done**, then **Test connection**.
 
 The browser profile is kept per connection (a Docker volume, or in the desktop app's data folder), so later automatic syncs should not ask again. If the bank still asks every time, use its CSV or Excel export instead (**Settings → Import and export**). If it starts asking again, repeat the steps. The app pauses a source as soon as it sees a code page, so it never keeps triggering text messages.
 

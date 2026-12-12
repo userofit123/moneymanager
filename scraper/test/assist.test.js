@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 
 const CHROME = process.env.PUPPETEER_EXECUTABLE_PATH || "/opt/pw-browsers/chromium";
 const skip = fs.existsSync(CHROME) ? false : "no chromium available";
-let bank, scraper, profiles, base = "http://127.0.0.1:18111";
+let bank, other, otherHits = [], anomaly = false, scraper, profiles, base = "http://127.0.0.1:18111";
 
 const page = (body) => `<!doctype html><meta charset=utf-8><body style="margin:0;font:16px sans-serif">${body}`;
 before(async () => {
@@ -19,6 +19,8 @@ before(async () => {
     const trusted = /trusted=1/.test(req.headers.cookie || "");
     const html = (b, h = {}) => { res.writeHead(200, { "content-type": "text/html", ...h }); res.end(page(b)); };
     const go = (to, h = {}) => { res.writeHead(302, { location: to, ...h }); res.end(); };
+    // a bot-check page like Max's "anomaly detected": a fixed bar on top, the page scrolls inside a box, the captcha is a frame from another site
+    if (req.url === "/login" && req.method === "GET" && anomaly) return html(`<div style="position:fixed;top:0;left:0;right:0;height:80px;background:#eee">Anomaly detected <a href="http://localhost:18113/away" style="position:absolute;left:300px;top:10px;width:100px;height:40px;display:block">away</a></div><div style="position:absolute;top:80px;bottom:0;left:0;right:0;overflow:auto" onscroll="if (this.scrollTop > 200) history.replaceState(null, '', '/scrolled')"><div style="height:3000px;padding-top:900px"><iframe src="http://localhost:18113/captcha" style="width:300px;height:80px"></iframe></div></div>`);
     if (req.url === "/login" && req.method === "GET") return html(`<form method=post action=/login><input name=u autofocus style="position:absolute;left:20px;top:20px;width:200px"><input name=p type=password style="position:absolute;left:20px;top:60px;width:200px"><button style="position:absolute;left:20px;top:100px">Login</button></form>`);
     if (req.url === "/login") return go(trusted ? "/home" : "/otp");
     if (req.url === "/otp" && req.method === "GET") return html(`<p style="position:absolute;top:0;left:20px">Enter the code we sent you (SMS)</p><form method=post action=/otp><input name=code style="position:absolute;left:20px;top:60px;width:200px;height:30px"><input type=checkbox name=remember style="position:absolute;left:20px;top:120px;width:30px;height:30px"><button style="position:absolute;left:20px;top:180px;width:100px;height:40px">Send</button></form>`);
@@ -27,6 +29,8 @@ before(async () => {
     res.writeHead(404); res.end();
   });
   await new Promise((r) => bank.listen(18111, "127.0.0.1", r));
+  other = http.createServer((req, res) => { otherHits.push(req.url); res.writeHead(200, { "content-type": "text/html" }); res.end(page("<input type=checkbox> I am not a robot")); });
+  await new Promise((r) => other.listen(18113, "127.0.0.1", r));
   profiles = fs.mkdtempSync(path.join(os.tmpdir(), "profiles-"));
   scraper = spawn("node", ["server.js"], {
     cwd: path.resolve(import.meta.dirname, ".."),
@@ -35,7 +39,7 @@ before(async () => {
   });
   for (let i = 0; i < 40; i++) { try { if ((await fetch("http://127.0.0.1:18112/healthz")).ok) break; } catch {} await new Promise((r) => setTimeout(r, 150)); }
 });
-after(async () => { scraper?.kill(); bank?.close(); if (profiles) fs.rmSync(profiles, { recursive: true, force: true }); });
+after(async () => { scraper?.kill(); bank?.close(); other?.close(); if (profiles) fs.rmSync(profiles, { recursive: true, force: true }); });
 
 const S = "http://127.0.0.1:18112";
 const call = async (method, p, body, key = "k") => {
@@ -99,3 +103,22 @@ test("a scrape is refused while a verification window is open", { skip, timeout:
   assert.equal(r.status, 500); assert.match(r.body.error, /verification window is open/);
   await call("POST", "/assist/stop");
 });
+
+test("a bot-check page: the captcha frame from another site loads, the page scrolls inside its box, and links still cannot leave the bank", { skip, timeout: 60000 }, async () => {
+  anomaly = true;
+  try {
+    await call("POST", "/assist/start", { company: "max" });
+    await wait(1000);
+    assert.ok(otherHits.includes("/captcha"), "the captcha frame was blocked");
+    assert.equal(await where(), "/login");
+    await call("POST", "/assist/scroll", { dy: 400 }); // the ▲ ▼ buttons send no position: mid-page, inside the box
+    await wait(300);
+    assert.equal(await where(), "/scrolled");
+    await call("POST", "/assist/click", { x: 340, y: 30 }); // a link to another site: the window itself never leaves the bank's sites
+    await wait(500);
+    assert.ok(!otherHits.includes("/away"));
+    assert.notEqual((await call("GET", "/assist/status")).body.host, "localhost"); // stopped (Chrome shows its own "blocked" page)
+    await call("POST", "/assist/stop");
+  } finally { anomaly = false; }
+});
+

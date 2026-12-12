@@ -130,7 +130,7 @@ export async function syncSet(k, v) {
 export const AS = shallowRef(null);
 export const shot = ref(""); // the current picture (an object URL)
 let timer = null, busy = false;
-const closeByBack = () => assistClose(); // the phone's Back button closes it
+const closeByBack = () => assistStop(true); // the phone's Back button closes it, and ends it on the server like Close does
 
 export async function assistStart(src) {
   if (job.value) { toast(i18n.global.t("sync.waitFirst"), { kind: "err" }); return; }

@@ -51,7 +51,7 @@ What protects your data, and what does not. Plain version first, the full audit 
 ## The remembered-device profile
 - **Verify this device** keeps a browser profile per bank in the `scraperprofiles` Docker volume. It holds the bank's cookies, including the "this device is trusted" marker and possibly a live session. Treat it like a credential: with your password and that profile, a bank may let someone in without a code.
 - It is not in `backup.sh`, it is never sent to the browser, and it is wiped when you remove the bank's credentials in Settings → Connections (or with `docker volume rm`).
-- The live view shows the bank's pages (including your balances) only to a signed-in session, only while a verification window is open, and the window closes itself after 10 idle minutes. "Type my password" sends the saved value from the server to the scraper; the page never receives it.
+- The live view shows the bank's pages (including your balances) only to a signed-in session, only while a verification window is open, and the window closes itself after 3 minutes nobody looks at it. The window only goes to the bank's own websites; boxes the bank's page loads itself (such as a captcha from Google or hCaptcha) load like the page's images do. "Type my password" sends the saved value from the server to the scraper; the page never receives it.
 
 ## Network
 - The database is on an internal Docker network, reachable only from the app. The scraper is reachable only from the app and is the only container that talks to the banks. Nothing is published except the app, bound to `127.0.0.1` by default.

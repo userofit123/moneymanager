@@ -12,8 +12,10 @@ const { t } = useI18n();
 const tk = (k, a) => t("settings.conn.assist." + k, a || {});
 const text = ref("");
 escLayer(() => !!AS.value, () => assistStop(true));
-function click(e) { const r = e.target.getBoundingClientRect(); assistPost("click", { x: ((e.clientX - r.left) * AS.value.w) / r.width, y: ((e.clientY - r.top) * AS.value.h) / r.height }); }
-function wheel(e) { assistPost("scroll", { dy: e.deltaY }); }
+// where on the bank's page the pointer is
+const at = (e) => { const r = e.target.getBoundingClientRect(); return { x: ((e.clientX - r.left) * AS.value.w) / r.width, y: ((e.clientY - r.top) * AS.value.h) / r.height }; };
+function click(e) { assistPost("click", at(e)); }
+function wheel(e) { assistPost("scroll", { dy: e.deltaY, ...at(e) }); }
 function send() { if (text.value) { assistPost("type", { text: text.value }); text.value = ""; } }
 // a verification window that was already open when the app started opens again here (watchJobs)
 watch(assistWaiting, async (src) => { if (!src) return; assistWaiting.value = ""; await loadConn(); assistOpen(src); }, { immediate: true });
