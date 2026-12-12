@@ -298,7 +298,12 @@ http.createServer(async (req, res) => {
       if (req.method === "GET" && act === "screen") {
         if (!assist) return send(409, { error: "no verification window is open" });
         touch();
-        return send(200, await assist.page.screenshot({ type: "jpeg", quality: 60 }), "image/jpeg");
+        const a = assist;
+        try { return send(200, await a.page.screenshot({ type: "jpeg", quality: 60 }), "image/jpeg"); }
+        catch (e) {
+          if (a.page.isClosed() || !a.browser.connected) { if (assist === a) await assistStop(); return send(409, { error: "no verification window is open" }); } // the browser died: the window is gone, so a scrape or a new window is not held up
+          throw e;
+        }
       }
       if (req.method !== "POST") return send(404, { error: "not found" });
       const b = await readBody(req);

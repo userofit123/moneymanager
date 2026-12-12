@@ -248,9 +248,12 @@ app.get("/api/connections/:source/shot", wrap(async (req, res) => {
   catch { res.status(404).json({ error: "No screenshot of a failed login is kept yet." }); }
 }));
 app.get("/api/assist/screen", wrap(async (req, res) => {
-  if (!needAssist(req, res)) return;
+  const j = needAssist(req, res); if (!j) return;
   try { res.set("Content-Type", "image/jpeg").set("Cache-Control", "no-store").send(await scraperAssist("screen", null, { raw: true })); }
-  catch { res.status(409).json({ error: "The verification window closed." }); }
+  catch (e) {
+    if (e.status === 409 && assistJob()?.id === j.id) releaseJob("assist"); // the scraper's window closed by itself (nobody looked at it, or its browser died): end it now, so a sync or another bank's window is not held up
+    res.status(409).json({ error: "The verification window closed." });
+  }
 }));
 const num = (v) => Number.isFinite(+v) ? +v : 0;
 app.post("/api/assist/click", json, wrap(async (req, res) => { if (needAssist(req, res)) res.json(await scraperAssist("click", { x: num(req.body?.x), y: num(req.body?.y) })); }));

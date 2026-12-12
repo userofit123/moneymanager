@@ -57,8 +57,8 @@ before(async () => {
 after(async () => { scraper?.kill(); bank?.close(); other?.close(); if (profiles) fs.rmSync(profiles, { recursive: true, force: true }); });
 
 const S = "http://127.0.0.1:18112";
-const call = async (method, p, body, key = "k") => {
-  const r = await fetch(S + p, { method, headers: { "x-scraper-key": key, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+const call = async (method, p, body, key = "k", at = S) => {
+  const r = await fetch(at + p, { method, headers: { "x-scraper-key": key, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
   const ct = r.headers.get("content-type") || "";
   return { status: r.status, body: ct.includes("json") ? await r.json() : Buffer.from(await r.arrayBuffer()) };
 };
@@ -162,8 +162,8 @@ for (const kind of ["frame", "shadow", "object"]) {
 }
 
 // the browsers this scraper started (main processes only, not their helpers)
-const browsers = () => {
-  try { return execSync(`ps -o args= --ppid ${scraper.pid}`, { encoding: "utf8" }).split("\n").filter((l) => /chrom/i.test(l) && !/--type=/.test(l)).length; } catch { return 0; }
+const browsers = (proc = scraper) => {
+  try { return execSync(`ps -o args= --ppid ${proc.pid}`, { encoding: "utf8" }).split("\n").filter((l) => /chrom/i.test(l) && !/--type=/.test(l)).length; } catch { return 0; }
 };
 test("two starts at once open one window and refuse the other, leaving no browser behind", { skip, timeout: 60000 }, async () => {
   const [a, b] = await Promise.all([call("POST", "/assist/start", { company: "max" }), call("POST", "/assist/start", { company: "max" })]);
@@ -173,4 +173,33 @@ test("two starts at once open one window and refuse the other, leaving no browse
   await call("POST", "/assist/stop");
   await wait(500);
   assert.equal(browsers(), 0);
+});
+
+// MM-37: the window closes by itself (nobody looked at it, or the browser died); opening it again must work at once
+test("a window that closed by itself can be opened again at once", { skip, timeout: 60000 }, async () => {
+  const S2 = "http://127.0.0.1:18114";
+  const short = spawn("node", ["server.js"], {
+    cwd: path.resolve(import.meta.dirname, ".."),
+    env: { ...process.env, PORT: "18114", SCRAPER_KEY: "k", PROFILE_DIR: profiles, TEST_LOGIN_URL: `${base}/login`, PUPPETEER_EXECUTABLE_PATH: CHROME, ASSIST_IDLE_MS: "1500" },
+    stdio: "ignore",
+  });
+  const c = (method, p, body) => call(method, p, body, "k", S2);
+  const reopen = async () => { const r = await c("POST", "/assist/start", { company: "max" }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal((await c("GET", "/assist/screen")).status, 200); assert.equal(browsers(short), 1); };
+  try {
+    for (let i = 0; i < 40; i++) { try { if ((await fetch(S2 + "/healthz")).ok) break; } catch {} await wait(150); }
+    // nobody looked at it: it closes itself after the idle time
+    await reopen();
+    await wait(2500);
+    assert.equal((await c("GET", "/assist/screen")).status, 409);
+    assert.equal(browsers(short), 0);
+    await reopen();
+    // the browser dies
+    const pid = execSync(`ps -o pid=,args= --ppid ${short.pid}`, { encoding: "utf8" }).split("\n").find((l) => /chrom/i.test(l) && !/--type=/.test(l)).trim().split(/\s+/)[0];
+    process.kill(+pid, "SIGKILL"); await wait(500);
+    assert.equal((await c("GET", "/assist/screen")).status, 409);
+    assert.equal((await c("GET", "/assist/status")).body.active, false); // forgotten at once: a scrape is not refused
+    await reopen();
+    await c("POST", "/assist/stop"); await wait(500);
+    assert.equal(browsers(short), 0);
+  } finally { short.kill(); }
 });

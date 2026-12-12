@@ -32,7 +32,7 @@ export async function assist(action, body, { raw = false } = {}) {
     method: get ? "GET" : "POST", headers: { "x-scraper-key": process.env.SCRAPER_KEY || "", ...(get ? {} : { "content-type": "application/json" }) },
     body: get ? undefined : JSON.stringify(body || {}), signal: AbortSignal.timeout(45000),
   });
-  if (raw) { if (!r.ok) throw new Error(`HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); }
+  if (raw) { if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status }); return Buffer.from(await r.arrayBuffer()); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `scraper HTTP ${r.status}`);
   return j;

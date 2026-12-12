@@ -248,6 +248,7 @@ test("sync with a mock scraper: credentials are sent, data lands, lock-out stops
     let b = ""; for await (const c of req) b += c;
     if (req.url.startsWith("/assist/")) {
       const act = req.url.slice(8); globalThis.__assist = (globalThis.__assist || []).concat(act + (b ? " " + b : ""));
+      if (act === "screen" && globalThis.__gone) { res.statusCode = 409; res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ error: "no verification window is open" })); }
       if (act === "screen") { res.setHeader("content-type", "image/jpeg"); return res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9])); }
       if (act === "start" && globalThis.__startDelay) await new Promise((r) => setTimeout(r, globalThis.__startDelay));
       if (act === "secret" && globalThis.__notBankFocus) { res.statusCode = 409; res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ error: "Click a field on the bank's own page first." })); }
@@ -418,6 +419,24 @@ test("device verification: a window closed without saying so never blocks a new 
   t.mock.timers.tick(4 * 60 * 1000 + 1000);
   assert.equal((await call("GET", "/api/jobs", { cookie })).body, null);
   t.mock.timers.reset();
+});
+
+test("device verification: a window that closed by itself ends at once and can be opened again", async () => {
+  globalThis.__assist = [];
+  const first = await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X });
+  assert.equal(first.status, 200);
+  globalThis.__gone = true; // the scraper closed it (nobody looked at it, or its browser died)
+  try {
+    assert.equal((await call("GET", "/api/assist/screen", { cookie, headers: { "x-assist-id": first.body.assistId } })).status, 409);
+    assert.equal((await call("GET", "/api/jobs", { cookie })).body, null); // nothing is left running: a sync can start
+  } finally { globalThis.__gone = false; }
+  const again = await call("POST", "/api/connections/hapoalim/assist/start", { cookie, headers: X }); // the same bank again
+  assert.equal(again.status, 200);
+  globalThis.__gone = true;
+  try { await call("GET", "/api/assist/screen", { cookie, headers: { "x-assist-id": again.body.assistId } }); } finally { globalThis.__gone = false; }
+  const other = await call("POST", "/api/connections/max/assist/start", { cookie, headers: X }); // or another bank, right away
+  assert.equal(other.status, 200);
+  assert.equal((await call("POST", "/api/assist/stop", { cookie, headers: { ...X, "x-assist-id": other.body.assistId } })).status, 200);
 });
 
 test("device verification: a replaced window can no longer drive, close or verify the new one", async () => {
