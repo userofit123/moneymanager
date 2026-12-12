@@ -4,7 +4,7 @@ What changed in each version. The web app (Docker) and the Windows app share one
 
 Versions follow semantic versioning: **patch** (0.1.1) for fixes, **minor** (0.2.0) for new features, **major** (1.0.0) for changes that need action from you. The newest section is the version being released.
 
-## [Unreleased]
+## [0.21.1] - 2026-12-12
 - **The Verify login window fits below the phone's status bar.** On a phone, the top row (**Close**, **Done**) sat under the clock and battery icons, so it was hard to tap. The window now starts below the status bar and ends above the phone's bottom buttons.
 - **Drag a finger on the bank's page to scroll it on a phone.** In the Verify login window, a phone had only the ▲ ▼ buttons to scroll the bank's page. Now dragging a finger up or down on the page scrolls it where the finger is, like the mouse wheel on a computer. A tap still clicks.
 - **Captchas in Hebrew show real words.** The Verify login window's browser had no Hebrew letters in the Docker version, so a captcha in Hebrew (for example on Max's "anomaly detected" page) showed rows of empty boxes instead of its question. It now has them. The window also says what to do with a picture puzzle: read the question at its top, tap the matching pictures, then tap its button. You still solve it yourself.
