@@ -53,11 +53,11 @@ The login page did not move on after the login was typed. It is **not necessaril
 1. **Log in to the bank's site yourself** in a normal browser. Look for a captcha, a one-time code, an expired password, a terms or update notice, or a locked account. Fix that first.
 2. **Turn on diagnostics** (Docker): set `SCRAPER_DEBUG=1` in `.env`, run `docker compose up -d`, then press **Unlock** and **Test connection** once.
 3. **Copy out the screenshot** of where it got stuck: `docker compose cp scraper:/debug/max.png .` (use `hapoalim.png` or `isracard.png` for the others). Set `SCRAPER_DEBUG=0` again afterwards.
-4. **Bank sites change.** Update the scraper library (`scraper/package.json`), rebuild (`docker compose build scraper`) and retry. Wait a while between attempts and never retry in a loop. **Two failures lock the source on purpose**, so the bank never locks your account.
+4. **Bank sites change.** Update the scraper library (`scraper/package.json`), rebuild (`docker compose build scraper`) and retry. Wait a while between attempts and never retry in a loop. **Refused logins lock the source on purpose**, so the bank never locks your account.
 
 ## A source says "Locked"
 
-That is the protection working: after **two failed logins in a row** (three for Wise) the app stops trying, so your bank never locks your account. Fix the login (or the reason above), then press **Unlock**. Saving new credentials also unlocks.
+That is the protection working: after **two failed logins in a row** (three for Wise) the app stops trying, so your bank never locks your account. Trouble on the bank's website (a page that does not load, a timeout) does not count as a failed login: after two such failures in a row the automatic sync waits a day before trying that source again, and only **4 failures in a row** lock it. Fix the login (or the reason above), then press **Unlock**. Saving new credentials also unlocks.
 
 ## The numbers look wrong
 

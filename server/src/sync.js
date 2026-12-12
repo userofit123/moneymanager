@@ -1,5 +1,6 @@
 // Scheduled sync of every connected source, one at a time. A failing source is recorded and never breaks the others or the app.
-// Two failures in a row lock a source (no more automatic attempts) so an account is never locked by a retry loop.
+// A refused login twice in a row locks a source (no more attempts) so an account is never locked by a retry loop.
+// Website trouble makes the automatic sync wait a day before trying that source again (connections.js has the rules).
 import cron from "node-cron";
 import { q, tx, audit, bumpRev } from "./db.js";
 import { refreshRates, normCur } from "./fx.js";
@@ -9,7 +10,7 @@ import { ingest } from "./sources/ingest.js";
 import { fetchWise } from "./sources/wise.js";
 import { scrape } from "./sources/scraper.js";
 import { recordSnapshot, detectTransfers, GAP_WAIT_HOURS } from "./engine.js";
-import { getCreds, isLocked, recordResult, markTested, LABELS, KINDS, baseOf, validId, connName } from "./connections.js";
+import { getCreds, isLocked, isResting, recordResult, markTested, LABELS, KINDS, baseOf, validId, connName } from "./connections.js";
 import { scrub } from "./secrets.js";
 import { notifyOnce, clearNotified, remindOldGaps } from "./notify.js";
 import { failNotice, personLang } from "./syncFailNotice.js";
@@ -267,7 +268,9 @@ async function testInner(name) {
 export const syncAll = (origin = "manual") => withJob("all", "sync", () => syncAllInner(origin));
 async function syncAllInner(origin) {
   await refreshRates(7).catch((e) => console.error("rates:", e.message));
-  const out = {}, ids = await allIds();
+  const out = {}, ids = [];
+  // the automatic sync leaves a source alone for a day after website trouble twice in a row; "Sync now" still tries it
+  for (const s of await allIds()) if (origin !== "auto" || !(await isResting(s))) ids.push(s);
   for (const s of ids) if (await getCreds(s)) setItem(s, { state: "waiting" }); // only connected sources count, so the total does not change while it runs
   for (const s of ids) out[s] = await syncInner(s, { origin });
   await fillJars().catch((e) => console.error("jars:", e.message));

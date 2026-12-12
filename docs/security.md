@@ -45,7 +45,7 @@ What protects your data, and what does not. Plain version first, the full audit 
 - Entered in Settings → Connections. Stored with AES-256-GCM. The key is in `/data/app.key` (a Docker volume, mode 600) or `APP_KEY`, **not in the database**, so a database dump alone reveals nothing.
 - Write-only: the API never returns them, not even to you. To change one, enter it again.
 - Sent to the scraper container per request over a private network, kept only in memory there, and never written to disk or logs. Error messages are scrubbed of credential values before they are stored or shown.
-- **Lock-out guard:** two failed logins in a row (three for Wise) lock a source. No automatic retries until you unlock it, so a bank never locks your account for you. Saving new credentials also unlocks.
+- **Lock-out guard:** two failed logins in a row (three for Wise), or a bank asking for a one-time code, lock a source. Trouble on the bank's website is not a failed login: after two such failures in a row the automatic sync waits a day before trying again, and 4 failures in a row lock the source. No automatic retries until you unlock it, so a bank never locks your account for you. Saving new credentials also unlocks.
 - Read-only by design: the scrapers only read, and the Wise token should be created with read-only permissions.
 
 ## The remembered-device profile

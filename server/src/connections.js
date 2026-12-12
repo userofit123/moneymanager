@@ -1,7 +1,10 @@
 // Source credentials: stored encrypted, write-only from the browser (never returned), scrubbed from every message.
-// Lock-out guard (spec section 9): two failed attempts in a row stop all further attempts until the user unlocks.
+// Lock-out guard (spec section 9): logins the bank refuses twice in a row (three times for Wise), or a bank asking for a
+// one-time code, stop all further attempts until the user unlocks, so the bank never locks the account. Trouble on the bank's
+// website does not count as a refused login: the automatic sync waits a day after 2 such failures in a row, and 4 lock it.
 import { q, tx } from "./db.js";
 import { encrypt, decrypt, scrub } from "./secrets.js";
+import { failKind } from "./syncFailNotice.js";
 
 // Every source the app can connect to. kind: what the account is (bank, card, wallet). `url` is the login page used by "Verify login".
 const F = {
@@ -32,7 +35,8 @@ export const KINDS = Object.fromEntries(Object.entries(PROVIDERS).map(([k, p]) =
 // A connection id is the provider ("wise") for the first login and "wise~2", "wise~3"... for more logins at the same company.
 export const baseOf = (id) => String(id).split("~")[0];
 export const validId = (id) => /^[a-z][A-Za-z0-9]*(~\d{1,3})?$/.test(String(id)) && !!PROVIDERS[baseOf(id)] && (!String(id).includes("~") || +String(id).split("~")[1] >= 2);
-const LIMIT = (s) => (baseOf(s) === "wise" ? 3 : 2);
+const LOGIN_LIMIT = (s) => (baseOf(s) === "wise" ? 3 : 2);
+const SITE_LIMIT = 4, REST_AFTER = 2; // failures in a row of any kind: lock / make the automatic sync wait a day
 const cleanNick = (n) => String(n || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 30);
 async function nicknameOf(id) { return (await q("SELECT nickname FROM source_state WHERE source=$1", [id])).rows[0]?.nickname || ""; }
 /** What the app calls this connection's account: "Wise" or "Wise · Business" */
@@ -88,13 +92,13 @@ export async function saveCreds(source, input) {
   await q(
     "INSERT INTO credentials (source,data) VALUES ($1,$2) ON CONFLICT (source) DO UPDATE SET data=$2, updated_at=now()",
     [source, encrypt(JSON.stringify(data))]);
-  await q("INSERT INTO source_state (source) VALUES ($1) ON CONFLICT (source) DO UPDATE SET consecutive_failures=0, locked=FALSE, last_error='', tested_at=NULL", [source]);
+  await q("INSERT INTO source_state (source) VALUES ($1) ON CONFLICT (source) DO UPDATE SET consecutive_failures=0, login_failures=0, locked=FALSE, last_error='', tested_at=NULL", [source]);
 }
 
 export async function removeCreds(source) {
   await q("DELETE FROM credentials WHERE source=$1", [source]);
   // keep the nickname (and so the accounts' names) if this login is added again
-  await q("UPDATE source_state SET consecutive_failures=0, locked=FALSE, last_error='', tested_at=NULL, assisted_at=NULL, last_ok_at=NULL WHERE source=$1", [source]);
+  await q("UPDATE source_state SET consecutive_failures=0, login_failures=0, locked=FALSE, last_error='', tested_at=NULL, assisted_at=NULL, last_ok_at=NULL WHERE source=$1", [source]);
 }
 
 /** The id for one more login at a provider: the first free "provider~N", never one that already has accounts or history */
@@ -121,7 +125,7 @@ const DAY = 864e5;
 export function connectionStatus({ configured, locked, failures, lastError, savedAt, testedAt, syncedAt }, now = Date.now()) {
   const after = (t) => t && (!savedAt || new Date(t) >= new Date(savedAt)); // anything older than the saved credentials does not count
   if (!configured) return { key: "none", label: "No credentials", tone: "gray" };
-  if (locked && /^OTP_REQUIRED/.test(lastError || "")) return { key: "otp", label: "Needs a code", tone: "red" };
+  if (locked && failKind(lastError) === "otp") return { key: "otp", label: "Needs a code", tone: "red" };
   if (locked) return { key: "locked", label: "Locked", tone: "red" };
   if (failures > 0) return { key: "failed", label: "Last attempt failed", tone: "red" };
   if (after(syncedAt)) {
@@ -159,21 +163,28 @@ export async function isLocked(source) {
   return (await q("SELECT locked FROM source_state WHERE source=$1", [source])).rows[0]?.locked === true;
 }
 export async function unlock(source) {
-  await q("INSERT INTO source_state (source) VALUES ($1) ON CONFLICT (source) DO UPDATE SET consecutive_failures=0, locked=FALSE", [source]);
+  await q("INSERT INTO source_state (source) VALUES ($1) ON CONFLICT (source) DO UPDATE SET consecutive_failures=0, login_failures=0, locked=FALSE", [source]);
+}
+/** The automatic sync skips a source for a day after website trouble twice in a row; "Sync now" still tries it. */
+export async function isResting(source) {
+  const r = (await q("SELECT consecutive_failures >= $2 AND failed_at > now() - interval '24 hours' AS rest FROM source_state WHERE source=$1", [source, REST_AFTER])).rows[0];
+  return r?.rest === true;
 }
 
 export async function recordResult(source, ok, error, creds) {
   if (ok) {
-    await q("INSERT INTO source_state (source,last_ok_at) VALUES ($1,now()) ON CONFLICT (source) DO UPDATE SET consecutive_failures=0, locked=FALSE, last_ok_at=now(), last_error=''", [source]);
+    await q("INSERT INTO source_state (source,last_ok_at) VALUES ($1,now()) ON CONFLICT (source) DO UPDATE SET consecutive_failures=0, login_failures=0, locked=FALSE, last_ok_at=now(), last_error=''", [source]);
     return false;
   }
   const msg = scrub(error, Object.values(creds || {}));
-  const r = await q(
-    `INSERT INTO source_state (source,consecutive_failures,last_error) VALUES ($1,1,$2)
-     ON CONFLICT (source) DO UPDATE SET consecutive_failures=source_state.consecutive_failures+1, last_error=$2
-     RETURNING consecutive_failures`, [source, msg]);
+  const kind = failKind(msg), refused = kind === "login" || kind === "bank" ? 1 : 0;
+  const r = (await q(
+    `INSERT INTO source_state (source,consecutive_failures,login_failures,last_error,failed_at) VALUES ($1,1,$3,$2,now())
+     ON CONFLICT (source) DO UPDATE SET consecutive_failures=source_state.consecutive_failures+1,
+       login_failures=source_state.login_failures+$3, last_error=$2, failed_at=now()
+     RETURNING consecutive_failures, login_failures`, [source, msg, refused])).rows[0];
   // a bank asking for a one-time code can never succeed unattended: lock at once so no more codes are sent to your phone
-  const locked = /^OTP_REQUIRED/.test(msg) || r.rows[0].consecutive_failures >= LIMIT(source);
+  const locked = kind === "otp" || r.login_failures >= LOGIN_LIMIT(source) || r.consecutive_failures >= SITE_LIMIT;
   if (locked) await q("UPDATE source_state SET locked=TRUE WHERE source=$1", [source]);
   return locked;
 }

@@ -69,7 +69,7 @@
     "tested": "The login works ({when}). Press Sync now to import your data.",
     "connected": "Last synced {when}.",
     "stale": "Last synced {when}, over 2 days ago. Press Sync now.",
-    "locked": "Paused after two failed attempts in a row. Check the login, then press Unlock."
+    "locked": "Paused after the bank turned down the login more than once, or after 4 failed syncs in a row. Check the login, then press Unlock."
   },
   "prov": {
     "hapoalim": "Bank Hapoalim",
@@ -137,7 +137,7 @@
   "txLast30": "{n} transactions in the last 30 days",
   "testLocked": "Locked",
   "testFailed": "Failed",
-  "testLockedD": "Two failures in a row. Check the login, then press Unlock.",
+  "testLockedD": "Too many failed tries. Check the login, then press Unlock.",
   "assist": {
     "title": "Verify login",
     "titleFor": "Verify login · {label}",

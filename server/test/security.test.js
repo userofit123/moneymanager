@@ -55,16 +55,39 @@ test("credentials are stored encrypted and read back; missing fields are refused
   assert.ok(!JSON.stringify(list).includes("s3cret-pass"));
 });
 
-test("two failures in a row lock a source, a success or an unlock clears it", async () => {
+test("two refused logins in a row lock a source, a success or an unlock clears it", async () => {
   await saveCreds("isracard", { id: "123456789", card6Digits: "123456", password: "pw-isracard" });
-  assert.equal(await recordResult("isracard", false, "bad login pw-isracard", { password: "pw-isracard" }), false);
+  assert.equal(await recordResult("isracard", false, "INVALID_PASSWORD: bad login pw-isracard", { password: "pw-isracard" }), false);
   assert.equal(await isLocked("isracard"), false);
-  assert.equal(await recordResult("isracard", false, "bad login", {}), true);
+  assert.equal(await recordResult("isracard", false, "TIMEOUT: the page did not load", {}), false); // website trouble between them
+  assert.equal(await recordResult("isracard", false, "INVALID_PASSWORD: bad login", {}), true); // still the second refused login
   assert.equal(await isLocked("isracard"), true);
   const err = (await q("SELECT last_error FROM source_state WHERE source='isracard'")).rows[0].last_error;
   assert.ok(!err.includes("pw-isracard"));
   await unlock("isracard");
   assert.equal(await isLocked("isracard"), false);
+  assert.equal(await recordResult("isracard", false, "INVALID_PASSWORD: bad login", {}), false); // the unlock starts the count again
+  await recordResult("isracard", true);
+});
+
+test("website trouble never locks before 4 failures in a row, and the automatic sync waits a day after 2", async () => {
+  const { isResting } = await import("../src/connections.js");
+  await saveCreds("visaCal", { username: "someone", password: "pw-cal" });
+  assert.equal(await recordResult("visaCal", false, "TIMEOUT: the page did not load", {}), false);
+  assert.equal(await isResting("visaCal"), false);
+  assert.equal(await recordResult("visaCal", false, "GENERIC: something went wrong", {}), false);
+  assert.equal(await isResting("visaCal"), true); // waits a day before the next automatic try
+  await q("UPDATE source_state SET failed_at = now() - interval '25 hours' WHERE source='visaCal'");
+  assert.equal(await isResting("visaCal"), false); // a day later it tries again by itself
+  assert.equal(await recordResult("visaCal", false, "fetch failed", {}), false);
+  assert.equal(await isLocked("visaCal"), false);
+  assert.equal(await recordResult("visaCal", false, "TIMEOUT: again", {}), true); // the fourth in a row locks it
+  await recordResult("visaCal", true); // a success clears the count and the wait
+  assert.equal(await isLocked("visaCal"), false);
+  assert.equal(await isResting("visaCal"), false);
+  assert.equal(await recordResult("visaCal", false, "CHANGE_PASSWORD: x", {}), false);
+  assert.equal(await recordResult("visaCal", false, "ACCOUNT_BLOCKED: x", {}), true); // the bank asking for a new password counts like a refused login
+  await unlock("visaCal");
 });
 
 test("bank CSV: English and Hebrew headers, card charges positive, debit/credit columns", () => {
