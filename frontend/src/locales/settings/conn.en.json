@@ -152,7 +152,8 @@
     "enter": "Enter",
     "tab": "Tab",
     "typeMy": "Type my {field}",
-    "hint": "Click or tap the picture to focus a field, then type. \"Type my…\" fills a saved login without ever sending it to this page."
+    "hint": "Click or tap the picture to focus a field, then type. To scroll the bank's page, drag a finger up or down on the picture, or use ▲ ▼. \"Type my…\" fills a saved login without ever sending it to this page.",
+    "captcha": "If the bank shows a picture puzzle (a check that you are not a robot), read the question at its top, tap every picture that matches, then tap its button to check. You solve it yourself; the app never answers it."
   },
   "pickT": "Bank or card",
   "emptyT": "No bank or card connected yet",
