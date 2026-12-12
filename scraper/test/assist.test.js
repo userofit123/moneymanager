@@ -10,7 +10,7 @@ import { spawn, execSync } from "node:child_process";
 
 const CHROME = process.env.PUPPETEER_EXECUTABLE_PATH || "/opt/pw-browsers/chromium";
 const skip = fs.existsSync(CHROME) ? false : "no chromium available";
-let bank, other, otherHits = [], anomaly = false, boxPage = false, bankTyped = [], scraper, profiles, base = "http://127.0.0.1:18111";
+let bank, other, otherHits = [], anomaly = false, boxPage = null, bankTyped = [], scraper, profiles, base = "http://127.0.0.1:18111";
 
 const page = (body) => `<!doctype html><meta charset=utf-8><body style="margin:0;font:16px sans-serif">${body}`;
 before(async () => {
@@ -21,8 +21,15 @@ before(async () => {
     const go = (to, h = {}) => { res.writeHead(302, { location: to, ...h }); res.end(); };
     // a bot-check page like Max's "anomaly detected": a fixed bar on top, the page scrolls inside a box, the captcha is a frame from another site
     if (req.url === "/login" && req.method === "GET" && anomaly) return html(`<div style="position:fixed;top:0;left:0;right:0;height:80px;background:#eee">Anomaly detected <a href="http://localhost:18113/away" style="position:absolute;left:300px;top:10px;width:100px;height:40px;display:block">away</a></div><div style="position:absolute;top:80px;bottom:0;left:0;right:0;overflow:auto" onscroll="if (this.scrollTop > 200) history.replaceState(null, '', '/scrolled')"><div style="height:3000px;padding-top:900px"><iframe src="http://localhost:18113/captcha" style="width:300px;height:80px"></iframe></div></div>`);
-    // a login page with a box from another site (like a captcha) that has a text field of its own: whatever each field holds is reported to its own site
-    if (req.url === "/login" && req.method === "GET" && boxPage) return html(`<input oninput="fetch('/typed?v=' + encodeURIComponent(this.value))" style="position:absolute;left:20px;top:20px;width:200px;height:30px"><iframe src="http://localhost:18113/box" style="position:absolute;left:20px;top:100px;width:300px;height:80px;border:0"></iframe>`);
+    // a login page with a box from another site (like a captcha) that has a text field of its own: whatever each field holds is reported to its own site.
+    // The box is a plain frame, a frame inside a closed shadow root, or an <object>.
+    const box = 'style="position:absolute;left:20px;top:100px;width:300px;height:80px;border:0"';
+    const boxes = {
+      frame: `<iframe src="http://localhost:18113/box" ${box}></iframe>`,
+      shadow: `<div id=host ${box}></div><script>const r = host.attachShadow({ mode: "closed" }); r.innerHTML = '<iframe src="http://localhost:18113/box" style="width:300px;height:80px;border:0"></iframe>';</script>`,
+      object: `<object data="http://localhost:18113/box" type="text/html" ${box}></object>`,
+    };
+    if (req.url === "/login" && req.method === "GET" && boxPage) return html(`<input oninput="fetch('/typed?v=' + encodeURIComponent(this.value))" style="position:absolute;left:20px;top:20px;width:200px;height:30px">${boxes[boxPage]}`);
     if (req.url.startsWith("/typed?")) { bankTyped.push(new URL(req.url, "http://x").searchParams.get("v")); res.writeHead(204); return res.end(); }
     if (req.url === "/login" && req.method === "GET") return html(`<form method=post action=/login><input name=u autofocus style="position:absolute;left:20px;top:20px;width:200px"><input name=p type=password style="position:absolute;left:20px;top:60px;width:200px"><button style="position:absolute;left:20px;top:100px">Login</button></form>`);
     if (req.url === "/login") return go(trusted ? "/home" : "/otp");
@@ -132,25 +139,27 @@ test("a bot-check page: the captcha frame from another site loads, the page scro
 });
 
 
-test("a saved password is typed only into the bank's own page, never into a box from another site", { skip, timeout: 60000 }, async () => {
-  boxPage = true; bankTyped = []; otherHits = [];
-  try {
-    assert.equal((await call("POST", "/assist/start", { company: "max" })).status, 200);
-    for (let i = 0; i < 20 && !otherHits.includes("/box"); i++) await wait(150);
-    await wait(1500); // the box is drawn
-    await call("POST", "/assist/click", { x: 60, y: 115 }); // the field inside the other site's box
-    const refused = await call("POST", "/assist/secret", { text: "pw-secret" });
-    assert.equal(refused.status, 409); assert.equal(refused.body.error, "Click a field on the bank's own page first.");
-    await call("POST", "/assist/type", { text: "q" }); // plain typing still reaches the box (that is how you answer a captcha)
-    await wait(400);
-    assert.ok(otherHits.some((u) => u === "/typed?v=q"), "plain typing did not reach the box");
-    await call("POST", "/assist/click", { x: 60, y: 35 }); // the bank's own field
-    assert.equal((await call("POST", "/assist/secret", { text: "pw-secret" })).status, 200);
-    await wait(400);
-    assert.ok(bankTyped.includes("pw-secret"), "the password was not typed into the bank's field");
-    assert.ok(!otherHits.some((u) => /pw|secret/.test(u)), "the password reached the other site");
-  } finally { boxPage = false; await call("POST", "/assist/stop"); }
-});
+for (const kind of ["frame", "shadow", "object"]) {
+  test(`a saved password goes only into the bank's own field, never into a box from another site (${kind})`, { skip, timeout: 60000 }, async () => {
+    boxPage = kind; bankTyped = []; otherHits = [];
+    try {
+      assert.equal((await call("POST", "/assist/start", { company: "max" })).status, 200);
+      for (let i = 0; i < 20 && !otherHits.includes("/box"); i++) await wait(150);
+      await wait(1500); // the box is drawn
+      await call("POST", "/assist/click", { x: 60, y: 115 }); // the field inside the other site's box
+      const refused = await call("POST", "/assist/secret", { text: "pw-secret" });
+      assert.equal(refused.status, 409); assert.equal(refused.body.error, "Click a field on the bank's own page first.");
+      await call("POST", "/assist/type", { text: "q" }); // plain typing still reaches the box (that is how you answer a captcha), so the focus really was there
+      await wait(400);
+      assert.ok(otherHits.some((u) => u === "/typed?v=q"), "plain typing did not reach the box");
+      await call("POST", "/assist/click", { x: 60, y: 35 }); // the bank's own field
+      assert.equal((await call("POST", "/assist/secret", { text: "pw-secret" })).status, 200);
+      await wait(400);
+      assert.equal(bankTyped.at(-1), "pw-secret", "the bank's field does not hold the password");
+      assert.ok(!otherHits.some((u) => /pw|secret/.test(u)), "the password reached the other site");
+    } finally { boxPage = null; await call("POST", "/assist/stop"); }
+  });
+}
 
 // the browsers this scraper started (main processes only, not their helpers)
 const browsers = () => {

@@ -42,7 +42,9 @@ const regDomain = (h) => { const p = h.split("."); return p.slice(-(h.endsWith("
 function allowedHosts(company) {
   const set = new Set([regDomain(new URL(LOGIN_URL[company]).hostname), ...(EXTRA_DOMAINS[company] || [])]);
   if (process.env.TEST_LOGIN_URL) set.add(new URL(process.env.TEST_LOGIN_URL).hostname);
-  return (url) => { try { const u = new URL(url); if (["about:", "blob:", "data:"].includes(u.protocol)) return true; if (!/^https?:$/.test(u.protocol)) return false; return [...set].some((d) => u.hostname === d || u.hostname.endsWith("." + d)); } catch { return false; } };
+  const check = (host) => [...set].some((d) => host === d || host.endsWith("." + d));
+  // a blob: page carries the site that made it (blob:https://bank/...): only the bank's own blobs are allowed
+  return (url) => { try { const u = new URL(url); if (["about:", "data:"].includes(u.protocol)) return true; if (u.protocol === "blob:") return check(new URL(u.pathname).hostname); if (!/^https?:$/.test(u.protocol)) return false; return check(u.hostname); } catch { return false; } };
 }
 const PROFILE_DIR = process.env.PROFILE_DIR || "/profiles";
 const DEBUG = process.env.SCRAPER_DEBUG === "1";
@@ -312,11 +314,27 @@ http.createServer(async (req, res) => {
       touch();
       if (act === "click") { await assist.page.mouse.click(Math.round(+b.x), Math.round(+b.y)); return send(200, { ok: true }); }
       if (act === "type") { await assist.page.keyboard.type(String(b.text || "").slice(0, 200), { delay: 25 }); return send(200, { ok: true }); }
-      if (act === "secret") { // a saved password: typed only when the focus is in the bank's own page, never into a box from another site (a captcha)
-        let focused = null;
-        for (const f of assist.page.frames()) { try { if (await f.evaluate(() => document.hasFocus() && document.activeElement?.tagName !== "IFRAME")) { focused = f; break; } } catch { /* a frame that is going away */ } }
-        if (!focused || !/^https?:/.test(focused.url()) || !assist.ok(focused.url())) return send(409, { error: "Click a field on the bank's own page first." });
-        await assist.page.keyboard.type(String(b.text || "").slice(0, 200), { delay: 25 }); return send(200, { ok: true });
+      if (act === "secret") { // a saved password: put straight into the focused field of the bank's own page, never into a box from another site (a captcha)
+        const text = String(b.text || "").slice(0, 200);
+        for (const f of assist.page.frames()) {
+          if (!/^https?:/.test(f.url()) || !assist.ok(f.url())) continue; // other sites' frames are never looked into
+          // the check and the insert run as one step inside the page, so the focus cannot move in between
+          try {
+            if (await f.evaluate((t) => {
+              if (!document.hasFocus()) return false;
+              let el = document.activeElement;
+              while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; // open shadow roots only; a closed one stops at its host
+              const field = (el?.tagName === "INPUT" && !["checkbox", "radio", "file", "hidden"].includes(el.type)) || el?.tagName === "TEXTAREA" || (el?.isContentEditable && !["IFRAME", "OBJECT", "EMBED", "FRAME"].includes(el.tagName));
+              if (!field) return false;
+              if (!document.execCommand("insertText", false, t)) {
+                if (el.isContentEditable) el.append(t); else if (el.selectionStart == null) el.value += t; else el.setRangeText(t, el.selectionStart, el.selectionEnd, "end"); // email/number fields have no selection
+                el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true }));
+              }
+              return true;
+            }, text)) return send(200, { ok: true });
+          } catch { /* a frame that is going away */ }
+        }
+        return send(409, { error: "Click a field on the bank's own page first." });
       }
       if (act === "key") { if (!KEYS.has(b.key)) return send(400, { error: "key not allowed" }); await assist.page.keyboard.press(b.key); return send(200, { ok: true }); }
       if (act === "scroll") { // the wheel turns where the pointer is (or mid-page for the arrow buttons): a page that scrolls inside a box only scrolls when the wheel is over it
