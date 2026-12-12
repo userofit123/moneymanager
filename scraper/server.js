@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer";
 import { createScraper, CompanyTypes } from "israeli-bank-scrapers";
+import { emptyReply } from "./login-errors.js";
 
 const KEY = process.env.SCRAPER_KEY || "";
 // company -> [scraper id, the login fields it needs, its login page (for "Verify login")]
@@ -172,11 +173,10 @@ async function freshLogin(p, company, go, args, res, net) {
   return res;
 }
 
-// An empty reply to the very first request (ValidateIdData) means the bank's bot protection had not let the page through yet. Nothing was checked
-// against the bank, so no login attempt was used: wait a little and try once more in a fresh browser before giving up.
+// An empty reply to the very first request (ValidateIdData) means the bank's bot protection had not let the page through yet and the password
+// was not sent (login-errors.js): wait a little and try once more in a fresh browser before giving up.
 // Error messages start with NO_LOGIN: (the password never reached the bank) or AFTER_LOGIN: (the bank had accepted the login) when that is
 // certain, so the app does not count them as refused logins (server/src/syncFailNotice.js failKind). Anything else may be a refused login.
-const emptyReply = (e) => /ValidateIdData/.test(String(e && e.message)) && /parse error|Unexpected end of JSON/i.test(String(e.message));
 async function scrape(company, credentials, startDate, profile) {
   try { return await scrapeOnce(company, credentials, startDate, profile); }
   catch (e) {
@@ -308,12 +308,12 @@ http.createServer(async (req, res) => {
       busy = true;
       send(200, await scrape(j.company, credentials, j.startDate, j.profile));
     } catch (e) {
-      const msg = scrub(e.message, credentials);
+      const msg = scrub(e && e.message, credentials);
       console.error(`${j.company} login or reading failed: ${msg}`); // the step it stopped at and the bank's own requests, so the container log shows why (credentials are already removed)
       send(500, { success: false, error: msg });
     }
     finally { busy = false; }
-  } catch (e) { send(e.code === 413 ? 413 : 500, { error: String(e.message).slice(0, 200) }); }
+  } catch (e) { send(e && e.code === 413 ? 413 : 500, { error: String(e && e.message).slice(0, 200) }); }
 }).listen(+process.env.PORT || 8080, process.env.HOST || undefined, () => console.log("scraper ready"));
 // Started by the desktop app, the scraper stops when that app is gone (also when it was force-quit), instead of staying behind for ever
 if (process.env.PARENT_PID) {
