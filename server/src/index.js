@@ -238,7 +238,8 @@ app.post("/api/connections/:source/assist/start", wrap(async (req, res) => {
   const mine = activeJob().id;
   assistSeen = Date.now(); assistStarting = true;
   try { const r = await scraperAssist("start", { company: baseOf(src), profile: src }); assistSeen = Date.now(); res.json({ ...r, assistId: mine }); }
-  catch (e) { if (activeJob()?.id === mine) releaseJob("assist"); res.status(502).json({ error: "The scraper could not open the bank page: " + assistErr(e) }); }
+  // a failed start also tells the scraper to stop: a window still opening there closes as soon as it opens, so nothing is left behind
+  catch (e) { if (activeJob()?.id === mine) { releaseJob("assist"); scraperAssist("stop", {}).catch(() => {}); } res.status(502).json({ error: "The scraper could not open the bank page: " + assistErr(e) }); }
   finally { assistStarting = false; }
 }));
 app.get("/api/connections/:source/shot", wrap(async (req, res) => {

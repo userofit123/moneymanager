@@ -30,7 +30,7 @@ export async function assist(action, body, { raw = false } = {}) {
   const get = action === "screen" || action === "status";
   const r = await fetch(`${URL_}/assist/${action}`, {
     method: get ? "GET" : "POST", headers: { "x-scraper-key": process.env.SCRAPER_KEY || "", ...(get ? {} : { "content-type": "application/json" }) },
-    body: get ? undefined : JSON.stringify(body || {}), signal: AbortSignal.timeout(45000),
+    body: get ? undefined : JSON.stringify(body || {}), signal: AbortSignal.timeout(action === "start" ? 90000 : 45000), // a start takes up to ~45 s (browser launch, then at most 15 s for the page): never give up on one the scraper is still finishing
   });
   if (raw) { if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status }); return Buffer.from(await r.arrayBuffer()); }
   const j = await r.json().catch(() => ({}));

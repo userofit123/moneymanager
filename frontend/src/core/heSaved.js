@@ -307,6 +307,7 @@ const SERVER = {
   "A test": "בדיקה",
   "A verification window is open. Finish or cancel it first.": "חלון אימות פתוח. סיימו או בטלו אותו קודם.",
   "A verification window is opening": "חלון אימות נפתח כרגע",
+  "The verification was cancelled": "האימות בוטל",
   "Account": "חשבון",
   "accounts": "חשבונות",
   "activity list": "רשימת פעילות",

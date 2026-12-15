@@ -4,6 +4,10 @@ What changed in each version. The web app (Docker) and the Windows app share one
 
 Versions follow semantic versioning: **patch** (0.1.1) for fixes, **minor** (0.2.0) for new features, **major** (1.0.0) for changes that need action from you. The newest section is the version being released.
 
+## [Unreleased]
+- **Verify login no longer says a verification window is already open when none is.** When the bank's page loaded slowly, the app stopped waiting for the window while it was still opening. The window then stayed open with nobody watching it, so the next **Test** failed and **Verify login** said a window was open or opening, for up to 3 minutes. The window now shows the bank's page within 15 seconds, even while the page is still loading, and a window the app stopped waiting for closes at once. A window nobody looks at no longer holds up a test or a sync.
+- **The automatic sync logs in to each bank once per scheduled time.** Most days it logged in twice, 5 minutes apart. Fewer logins make it less likely that a bank such as Max sees something unusual and asks for a captcha.
+
 ## [0.21.1] - 2026-12-12
 - **The Verify login window fits below the phone's status bar.** On a phone, the top row (**Close**, **Done**) sat under the clock and battery icons, so it was hard to tap. The window now starts below the status bar and ends above the phone's bottom buttons.
 - **Drag a finger on the bank's page to scroll it on a phone.** In the Verify login window, a phone had only the ▲ ▼ buttons to scroll the bank's page. Now dragging a finger up or down on the page scrolls it where the finger is, like the mouse wheel on a computer. A tap still clicks.

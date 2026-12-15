@@ -51,6 +51,10 @@ const DEBUG = process.env.SCRAPER_DEBUG === "1";
 const UA = process.env.SCRAPER_UA || "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const VIEW = { width: 1024, height: 768 };
 const ASSIST_IDLE_MS = +process.env.ASSIST_IDLE_MS || 3 * 60 * 1000; // an open window asks for a picture every second; one nobody watches closes after this
+// The app gives up on a start after a while (server/src/sources/scraper.js), so a start answers within this even when the bank's page is still loading:
+// the window then shows the page as it loads. A start that outlived the app's wait was left open with nobody watching and refused the next test and Verify login (MM-38).
+const ASSIST_SHOW_MS = +process.env.ASSIST_SHOW_MS || 15000;
+const ASSIST_GONE_MS = +process.env.ASSIST_GONE_MS || 20000; // a window that asked for no picture this long has no one watching it (the app uses the same rule)
 
 const SHOT_DIR = process.env.SHOT_DIR || path.join(process.env.PROFILE_DIR || "/profiles", "_failed-logins"); // the last failed login of each bank is also kept here as a picture (one file per bank, replaced by the next failure)
 const shotFile = (name) => path.join(SHOT_DIR, name.replace(/[^A-Za-z0-9_~-]/g, "_") + ".jpg");
@@ -70,8 +74,9 @@ async function settle(p) {
   try { for (let i = 0; i < 3; i++) { await p.mouse.move(120 + Math.random() * 600, 100 + Math.random() * 400, { steps: 6 }); await new Promise((r) => setTimeout(r, 250 + Math.random() * 300)); } } catch { /* page navigated away */ }
 }
 let busy = false;       // a scrape is running
-let assist = null;      // { company, browser, page, ok, timer }
+let assist = null;      // { company, browser, page, ok, timer, seen }
 let assistStarting = false; // a verification window is opening: a second start is refused, so no browser is left behind
+let assistCancel = false;   // a stop came while the window was still opening: it closes as soon as it is open
 
 // The message shown to the user: the library's stack trace is cut off (it filled the 200 characters the message used to be limited to, so the network notes after it were lost).
 const scrub = (msg, creds) => Object.values(creds || {}).reduce((m, v) => (v && String(v).length >= 3 ? m.split(String(v)).join("***") : m), String(msg).split(/\n\s+at /)[0].replace(/\s*\n\s*/g, " ")).slice(0, 700);
@@ -190,7 +195,8 @@ async function scrape(company, credentials, startDate, profile) {
   }
 }
 async function scrapeOnce(company, credentials, startDate, profile) {
-  if (assist) throw new Error("A verification window is open. Finish or cancel it first.");
+  if (assist && Date.now() - assist.seen < ASSIST_GONE_MS) throw new Error("A verification window is open. Finish or cancel it first.");
+  await assistStop(); // a window nobody is watching (the app restarted, or gave up on it) does not hold up a test or a sync
   let page = null, browser = null, snap = null, snapTimer = null, loggedIn = false;
   const frames = []; // every picture taken during this attempt, written to disk only if it fails
   const net = [];
@@ -238,7 +244,7 @@ async function assistStop() {
 async function assistStart(company, profile) {
   if (busy) throw new Error("A scrape is running");
   if (assistStarting) throw new Error("A verification window is opening");
-  assistStarting = true;
+  assistStarting = true; assistCancel = false;
   let browser = null;
   try {
     await assistStop();
@@ -257,18 +263,20 @@ async function assistStart(company, profile) {
     page.on("request", (rq) => { if (rq.isNavigationRequest() && !rq.frame()?.parentFrame() && !ok(rq.url())) rq.abort("blockedbyclient").catch(() => {}); else rq.continue().catch(() => {}); });
     const shut = async (t) => { try { if (t.type() === "page" && t !== page.target() && !ok(t.url() || "x:")) { const p = await t.page(); if (p) await p.close(); } } catch {} };
     browser.on("targetcreated", shut); browser.on("targetchanged", shut);
-    assist = { company, browser, page, ok, timer: setTimeout(assistStop, ASSIST_IDLE_MS) };
+    assist = { company, browser, page, ok, timer: setTimeout(assistStop, ASSIST_IDLE_MS), seen: Date.now() };
     // wait for the bank's page itself, not the frames inside it: goto also waits for every frame, so a slow captcha from another site held the window for up to a minute
     const shown = new Promise((r) => page.once("domcontentloaded", r));
     const nav = page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
-    await Promise.race([shown, nav]);
+    await Promise.race([shown, nav, new Promise((r) => setTimeout(r, ASSIST_SHOW_MS))]);
+    if (assistCancel) { await assistStop(); throw new Error("The verification was cancelled"); }
+    assist.seen = Date.now();
     return { width: VIEW.width, height: VIEW.height };
   } catch (e) {
     if (browser && assist?.browser !== browser) { try { await browser.close(); } catch {} } // it failed before the window was kept: no browser stays behind
     throw e;
   } finally { assistStarting = false; }
 }
-const touch = () => { if (assist) { clearTimeout(assist.timer); assist.timer = setTimeout(assistStop, ASSIST_IDLE_MS); } };
+const touch = () => { if (assist) { assist.seen = Date.now(); clearTimeout(assist.timer); assist.timer = setTimeout(assistStop, ASSIST_IDLE_MS); } };
 const KEYS = new Set(["Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "Space"]);
 
 async function readBody(req, max = 20000) {
@@ -308,7 +316,7 @@ http.createServer(async (req, res) => {
       if (req.method !== "POST") return send(404, { error: "not found" });
       const b = await readBody(req);
       if (act === "start") { if (!COMPANIES[b.company]) return send(400, { error: "unknown company" }); return send(200, { ok: true, ...(await assistStart(b.company, b.profile)) }); }
-      if (act === "stop") { await assistStop(); return send(200, { ok: true }); }
+      if (act === "stop") { if (assistStarting) assistCancel = true; await assistStop(); return send(200, { ok: true }); }
       if (act === "forget") { // wipe the remembered device for a bank (used when its credentials are removed)
         if (!COMPANIES[b.company]) return send(400, { error: "unknown company" });
         if (busy || assist) return send(409, { error: "busy" });

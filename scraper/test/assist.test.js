@@ -10,7 +10,7 @@ import { spawn, execSync } from "node:child_process";
 
 const CHROME = process.env.PUPPETEER_EXECUTABLE_PATH || "/opt/pw-browsers/chromium";
 const skip = fs.existsSync(CHROME) ? false : "no chromium available";
-let bank, other, otherHits = [], anomaly = false, boxPage = null, bankTyped = [], scraper, profiles, base = "http://127.0.0.1:18111";
+let bank, other, otherHits = [], anomaly = false, slow = null, boxPage = null, bankTyped = [], scraper, profiles, base = "http://127.0.0.1:18111";
 
 const page = (body) => `<!doctype html><meta charset=utf-8><body style="margin:0;font:16px sans-serif">${body}`;
 before(async () => {
@@ -29,6 +29,7 @@ before(async () => {
       shadow: `<div id=host ${box}></div><script>const r = host.attachShadow({ mode: "closed" }); r.innerHTML = '<iframe src="http://localhost:18113/box" style="width:300px;height:80px;border:0"></iframe>';</script>`,
       object: `<object data="http://localhost:18113/box" type="text/html" ${box}></object>`,
     };
+    if (req.url === "/login" && req.method === "GET" && slow) return slow.push(res); // a bank page that does not answer (held until the test lets it go)
     if (req.url === "/login" && req.method === "GET" && boxPage) return html(`<input oninput="fetch('/typed?v=' + encodeURIComponent(this.value))" style="position:absolute;left:20px;top:20px;width:200px;height:30px">${boxes[boxPage]}`);
     if (req.url.startsWith("/typed?")) { bankTyped.push(new URL(req.url, "http://x").searchParams.get("v")); res.writeHead(204); return res.end(); }
     if (req.url === "/login" && req.method === "GET") return html(`<form method=post action=/login><input name=u autofocus style="position:absolute;left:20px;top:20px;width:200px"><input name=p type=password style="position:absolute;left:20px;top:60px;width:200px"><button style="position:absolute;left:20px;top:100px">Login</button></form>`);
@@ -202,4 +203,38 @@ test("a window that closed by itself can be opened again at once", { skip, timeo
     await c("POST", "/assist/stop"); await wait(500);
     assert.equal(browsers(short), 0);
   } finally { short.kill(); }
+});
+
+// MM-38: a bank page that loads slowly made a start outlast the app's wait. The app gave up, the window stayed open in the scraper with
+// nobody watching, and the next test and Verify login were refused ("a verification window is open / opening").
+test("a slow bank page: the start answers in time, and a stop while it opens leaves nothing behind", { skip, timeout: 60000 }, async () => {
+  const S3 = "http://127.0.0.1:18115";
+  const p = spawn("node", ["server.js"], {
+    cwd: path.resolve(import.meta.dirname, ".."),
+    env: { ...process.env, PORT: "18115", SCRAPER_KEY: "k", PROFILE_DIR: profiles, TEST_LOGIN_URL: `${base}/login`, PUPPETEER_EXECUTABLE_PATH: CHROME, ASSIST_SHOW_MS: "2000" },
+    stdio: "ignore",
+  });
+  const c = (method, q, body) => call(method, q, body, "k", S3);
+  slow = [];
+  try {
+    for (let i = 0; i < 40; i++) { try { if ((await fetch(S3 + "/healthz")).ok) break; } catch {} await wait(150); }
+    // the page never answers: the start still answers after the short wait, with the window open
+    let t = Date.now(), r = await c("POST", "/assist/start", { company: "max" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(Date.now() - t < 15000, `start took ${Date.now() - t} ms`);
+    assert.equal((await c("GET", "/assist/status")).body.active, true);
+    await c("POST", "/assist/stop");
+    // the app gives up while the window is still opening and says stop: the window closes as soon as it is open
+    const late = c("POST", "/assist/start", { company: "max" });
+    await wait(300);
+    assert.equal((await c("POST", "/assist/stop")).status, 200);
+    assert.equal((await late).status, 500);
+    assert.equal((await c("GET", "/assist/status")).body.active, false);
+    await wait(500);
+    assert.equal(browsers(p), 0);
+    // Verify login again opens at once
+    r = await c("POST", "/assist/start", { company: "max" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    await c("POST", "/assist/stop");
+  } finally { for (const res of slow) res.destroy(); slow = null; p.kill(); }
 });
