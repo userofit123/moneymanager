@@ -35,11 +35,14 @@ const slotMinutes = (at, hours) => {
   return out.sort((a, b) => a - b);
 };
 // timestamps of the latest slot that has passed and of the next one
-function slotsAround(at, hours, tz, now = new Date()) {
+export function slotsAround(at, hours, tz, now = new Date()) {
   const slots = slotMinutes(at, hours), n = localMinutes(tz, now), at0 = now.getTime();
   const past = slots.filter((s) => s <= n), prev = past.length ? past[past.length - 1] - n : slots[slots.length - 1] - 1440 - n;
   const fut = slots.filter((s) => s > n), nxt = fut.length ? fut[0] - n : slots[0] + 1440 - n;
-  return { prev: new Date(at0 + prev * 60000), next: new Date(at0 + nxt * 60000) };
+  // on the minute: "now" carries milliseconds the clock above does not, so an unrounded slot moved with each 5-minute tick and the
+  // same slot ran twice (a second bank login 5 minutes after the first, most days)
+  const minute = (ms) => new Date(Math.round(ms / 60000) * 60000);
+  return { prev: minute(at0 + prev * 60000), next: minute(at0 + nxt * 60000) };
 }
 export async function getSyncSettings() {
   const hours = await getSet("sync_hours", 8), at = await getSet("sync_at", "06:00"), tz = await getSet("sync_tz", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
