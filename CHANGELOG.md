@@ -4,7 +4,7 @@ What changed in each version. The web app (Docker) and the Windows app share one
 
 Versions follow semantic versioning: **patch** (0.1.1) for fixes, **minor** (0.2.0) for new features, **major** (1.0.0) for changes that need action from you. The newest section is the version being released.
 
-## [Unreleased]
+## [0.21.2] - 2026-12-15
 - **Verify login no longer says a verification window is already open when none is.** When the bank's page loaded slowly, the app stopped waiting for the window while it was still opening. The window then stayed open with nobody watching it, so the next **Test** failed and **Verify login** said a window was open or opening, for up to 3 minutes. The window now shows the bank's page within 15 seconds, even while the page is still loading, and a window the app stopped waiting for closes at once. A window nobody looks at no longer holds up a test or a sync.
 - **The automatic sync logs in to each bank once per scheduled time.** Most days it logged in twice, 5 minutes apart. Fewer logins make it less likely that a bank such as Max sees something unusual and asks for a captcha.
 
