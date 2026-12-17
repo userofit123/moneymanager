@@ -699,7 +699,8 @@ test("rules and choices of the older money coming in kinds are moved over once, 
 test("a card bill payment the bank still lists as pending explains the card's lower debt, also when the bank lists it after the card's balance, and stays linked when it settles", async () => {
   const { card } = await cardAndBank();
   const bank = { name: "Bank", currency: "ILS", source: "hapoalim" };
-  const at = (h) => new Date(Date.now() + h * 36e5), day = new Date().toISOString().slice(0, 10);
+  // Yesterday, at fixed hours: counting back from the current time would cross midnight UTC when the test runs just after it.
+  const day = dayStr(1), at = (h) => new Date(`${day}T${String(13 + h).padStart(2, "0")}:00:00Z`);
   await q("INSERT INTO rules (keyword,category) VALUES ('Card company','Loans & credit payments')");
   await tx((c) => recordSnapshot(c, card, -120, at(-2)));
   await tx((c) => recordSnapshot(c, card, 0, at(-1))); // the card is paid off, the card lists no payment
@@ -720,7 +721,8 @@ test("a card bill payment the bank still lists as pending explains the card's lo
 test("a gap left by settled charges wrongly taken as already in the starting balance closes by itself at the next check", async () => {
   const { card } = await cardAndBank();
   const acc = { name: "Card", currency: "ILS", source: "max" };
-  const at = (h) => new Date(Date.now() + h * 36e5), day = new Date().toISOString().slice(0, 10);
+  // Yesterday, at fixed hours: counting back from the current time would cross midnight UTC when the test runs just after it.
+  const day = dayStr(1), at = (h) => new Date(`${day}T${String(13 + h).padStart(2, "0")}:00:00Z`);
   await tx((c) => recordSnapshot(c, card, -1000, at(-3))); // the starting balance
   await ingest(acc, [
     { date: day, description: "Shop F", amount: -40, currency: "ILS", externalId: "c:f" },
@@ -763,7 +765,8 @@ test("points: the folded totals, once-only keys and taken-back keys are never dr
 test("on the day a card bill is paid, the card's pending charges do not hide the payment, and a pending charge listed again is not counted twice", async () => {
   const { card } = await cardAndBank();
   const acc = { name: "Card", currency: "ILS", source: "max" }, bank = { name: "Bank", currency: "ILS", source: "hapoalim" };
-  const at = (h) => new Date(Date.now() + h * 36e5), day = new Date().toISOString().slice(0, 10);
+  // Yesterday, at fixed hours: counting back from the current time would cross midnight UTC when the test runs just after it.
+  const day = dayStr(1), at = (h) => new Date(`${day}T${String(13 + h).padStart(2, "0")}:00:00Z`);
   await q("INSERT INTO rules (keyword,category) VALUES ('Card company','Loans & credit payments')");
   await ingest(acc, [{ date: day, description: "Shop H", amount: -50, currency: "ILS", pending: true }]);
   await tx((c) => recordSnapshot(c, card, -1050, at(-3))); // the starting balance already holds the pending charge
