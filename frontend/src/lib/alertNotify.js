@@ -1,5 +1,5 @@
-// Which urgent alerts should become a phone notification now: only the ones this device has not been told about yet.
-// list: the open alerts; told: the ids already notified on this device. Gives back the alerts to notify (at most max)
+// Which urgent alerts should become a phone notification now: only the ones not sent before (the server sends them, server/src/alertPush.js).
+// list: the open alerts; told: the ids already sent. Gives back the alerts to notify (at most max)
 // and the ids to remember: the told ids that are still open, plus the ones just notified, so an alert that goes away
 // and comes back later is announced again.
 export function pickToNotify(list, told = [], max = 2) {

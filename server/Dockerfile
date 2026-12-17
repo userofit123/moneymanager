@@ -10,6 +10,12 @@ RUN npm run build
 
 # Step 2: the server, with the built app next to it in /app/web
 FROM node:22-alpine
+# The app's own alert rules and texts (frontend/src), with the few packages they need: the server works out the same alerts
+# every hour and sends the urgent ones to the phone while the app is closed (server/src/alertPush.js).
+WORKDIR /app/frontend
+COPY frontend/package*.json ./
+RUN npm ci --omit=dev --ignore-scripts
+COPY frontend/src ./src
 WORKDIR /app/server
 COPY server/package*.json ./
 RUN npm ci --omit=dev

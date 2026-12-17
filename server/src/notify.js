@@ -65,8 +65,8 @@ export async function sendChannel(kind, title, body) {
 // ---------- push to the phone / browser (PWA) ----------
 // Standard Web Push: the phone\u2019s own push service (Google for Android) delivers it, even when the app is closed. Needs the app opened over https (or localhost).
 const PUSH_KEYS = "push_vapid", PUSH_SUBS = "push_subs";
-const getSet = async (k, d) => (await q("SELECT value FROM settings WHERE key=$1", [k])).rows[0]?.value ?? d;
-const putSet = (k, v) => q("INSERT INTO settings (key,value) VALUES ($1,$2::jsonb) ON CONFLICT (key) DO UPDATE SET value=$2::jsonb", [k, JSON.stringify(v)]);
+export const getSet = async (k, d) => (await q("SELECT value FROM settings WHERE key=$1", [k])).rows[0]?.value ?? d;
+export const putSet = (k, v) => q("INSERT INTO settings (key,value) VALUES ($1,$2::jsonb) ON CONFLICT (key) DO UPDATE SET value=$2::jsonb", [k, JSON.stringify(v)]);
 // The saved private key can no longer be opened when the server's secret key changed (a new .env, a restored backup):
 // then new keys are made, and the old devices are forgotten, because their sign-up was made for the old key and will never work again.
 async function vapid() {

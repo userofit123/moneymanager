@@ -16,6 +16,7 @@ import { scrub } from "./secrets.js";
 import { notifyOnce, clearNotified, remindOldGaps } from "./notify.js";
 import { failNotice, personLang } from "./syncFailNotice.js";
 import { fillJars } from "./jars.js";
+import { pushNewAlerts } from "./alertPush.js";
 
 const HISTORY_DAYS = +process.env.HISTORY_DAYS || 365; // default for the first import of a source, changeable in Settings
 const getSet = async (k, d) => { const r = await q("SELECT value FROM settings WHERE key=$1", [k]); return r.rowCount ? r.rows[0].value : d; };
@@ -284,6 +285,7 @@ async function syncAllInner(origin) {
   await fillJars().catch((e) => console.error("jars:", e.message));
   const open = (await q("SELECT count(*)::int AS n FROM balance_gaps WHERE status='open' AND created_at <= now() - make_interval(hours => $1)", [GAP_WAIT_HOURS])).rows[0].n;
   if (open) await notifyOnce(`gaps:${open}`, "Money · missing money", `${open} balance gap${open > 1 ? "s" : ""} to explain in Activity → Needs review`);
+  await pushNewAlerts().catch((e) => console.error("alerts:", e.message)); // new urgent alerts from the fresh data reach the phone now
   return out;
 }
 
@@ -316,6 +318,7 @@ export function startScheduler() {
   cron.schedule("10 */6 * * *", () => fillJars().catch((e) => console.error("jars:", e.message))); // retried through the day: a jar waiting for money takes it when it arrives
   fillJars().catch((e) => console.error("jars:", e.message));
   cron.schedule("0 9 * * *", () => remindOldGaps().catch((e) => console.error("remind:", e.message)));
+  cron.schedule("20 * * * *", () => pushNewAlerts().catch((e) => console.error("alerts:", e.message))); // every hour: an alert that comes with the date (a bill is late, a limit is passed) reaches the phone with the app closed
   console.log("scheduler on");
 }
 

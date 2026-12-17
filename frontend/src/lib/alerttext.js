@@ -1,3 +1,13 @@
+import { categoryName } from "../catnames.js";
+import { dstr } from "../dates.js";
+
+// What alertTexts needs to write in one language: t translates in that language ("en" or "he").
+export const textContext = (t, lang) => ({
+  t, dstr,
+  catName: (c) => (!c || c === "Uncategorized" ? t("home.uncategorizedCat") : categoryName(c, lang)),
+  an: (n) => categoryName(n, lang),
+  monthYear: (m) => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString(lang === "he" ? "he-IL" : "en-GB", { month: "short", year: "numeric" }),
+});
 // The words of one alert (title, text), from the language files.
 // x: an alert from alertsModel (lib/alerts.js). c: { t, catName, an, dstr, monthYear } for the language to write in.
 export function alertTexts(x, c) {

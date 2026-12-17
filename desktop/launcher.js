@@ -29,19 +29,20 @@ function restoreModules(dir) {
 // Where the server and the scraper run from. Normally the program folder itself; but an AppImage is a read-only disk image and the .deb/.rpm
 // install where a normal user cannot write, so the modules cannot be renamed there. Then they run from a copy in the data folder, made once per version.
 function codeFolders(root, dataDir, log = console.log) {
-  const here = { server: path.join(root, "server"), scraper: path.join(root, "scraper") };
-  if (restoreModules(here.server) && restoreModules(here.scraper)) return here;
+  // frontend: the app's alert rules and texts, which the server uses to send alerts while the window is closed (server/src/alertPush.js)
+  const here = { server: path.join(root, "server"), scraper: path.join(root, "scraper"), frontend: path.join(root, "frontend") };
+  if (restoreModules(here.server) && restoreModules(here.scraper) && restoreModules(here.frontend)) return here;
   let ver = "0"; try { ver = JSON.parse(fs.readFileSync(path.join(here.server, "package.json"), "utf8")).version || "0"; } catch { /* the copy is just named 0 */ }
   const base = path.join(dataDir, "runtime"), dir = path.join(base, ver), mark = path.join(dir, ".ready");
   if (!fs.existsSync(mark)) {
     log("preparing a writable copy of the app code in", dir);
     fs.rmSync(dir, { recursive: true, force: true });
-    for (const d of ["server", "scraper"]) { fs.cpSync(here[d], path.join(dir, d), { recursive: true }); fs.chmodSync(path.join(dir, d), 0o755); }
-    for (const d of ["server", "scraper"]) { makeWritable(path.join(dir, d)); restoreModules(path.join(dir, d)); }
+    for (const d of ["server", "scraper", "frontend"]) { fs.cpSync(here[d], path.join(dir, d), { recursive: true }); fs.chmodSync(path.join(dir, d), 0o755); }
+    for (const d of ["server", "scraper", "frontend"]) { makeWritable(path.join(dir, d)); restoreModules(path.join(dir, d)); }
     fs.writeFileSync(mark, ver);
     try { for (const e of fs.readdirSync(base)) if (e !== ver) fs.rmSync(path.join(base, e), { recursive: true, force: true }); } catch { /* old copies stay */ }
   }
-  return { server: path.join(dir, "server"), scraper: path.join(dir, "scraper") };
+  return { server: path.join(dir, "server"), scraper: path.join(dir, "scraper"), frontend: path.join(dir, "frontend") };
 }
 // files copied out of a read-only image keep their read-only mode: give the owner write access
 function makeWritable(d) {

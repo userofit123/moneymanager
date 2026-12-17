@@ -7,12 +7,8 @@ import { data } from "../stores/data.js";
 import { home, budgets, fcSaved } from "./derived.js";
 import { now } from "./clock.js";
 import { request, sendJson } from "./http.js";
-import { pickToNotify } from "../lib/alertNotify.js";
 import { alertsModel } from "../lib/alerts.js";
-import { alertTexts } from "../lib/alerttext.js";
-import { dstr } from "../dates.js";
-import { categoryName } from "../catnames.js";
-import { notify } from "./pwa.js";
+import { alertTexts, textContext } from "../lib/alerttext.js";
 
 const enT = (k, p) => i18n.global.t(k, p || {}, { locale: "en" });
 // makeFriendly(t)(error): a bank's raw error text in plain words, in the language of t (the Alerts page uses it too)
@@ -22,7 +18,7 @@ export const makeFriendly = (t) => (e) => {
   return /^OTP_REQUIRED/.test(e) ? t("al.feOtp") : e;
 };
 const friendly = makeFriendly(enT);
-const enCtx = { t: enT, catName: (c) => (!c || c === "Uncategorized" ? enT("home.uncategorizedCat") : categoryName(c, "en")), an: (n) => categoryName(n, "en"), dstr, monthYear: (m) => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString("en-GB", { month: "short", year: "numeric" }) };
+const enCtx = textContext(enT, "en");
 const rows = computed(() => {
   const S = data.state.value;
   if (!S || !home.value) return [];
@@ -38,18 +34,3 @@ watch(rows, (L) => {
   request("/api/alerts/seen", sendJson("POST", { alerts: L })).then(() => alertsReported.value++).catch(() => {});
 }, { immediate: true });
 
-// Up to two urgent alerts as phone notifications, each only once per device while it stays open (only when notifications are allowed),
-// in the language of the page.
-let notified = false;
-watch(rows, (L) => {
-  if (notified || !L.length || !data.state.value || data.state.value.rev == null) return;
-  notified = true;
-  const t = i18n.global.t, lc = i18n.global.locale.value, loc = lc === "he" ? "he-IL" : "en-GB";
-  const ctx = { t, catName: (c) => (!c || c === "Uncategorized" ? t("home.uncategorizedCat") : categoryName(c, lc)), an: (n) => categoryName(n, lc), dstr, monthYear: (m) => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString(loc, { month: "short", year: "numeric" }) };
-  const list = alertsModel(data.state.value, { ...home.value, budgets: budgets.value.info }, now.value, fcSaved.value, makeFriendly(t));
-  // only the alerts this device was not told about before (kept in this browser, so a refresh does not repeat them)
-  let told = []; try { told = JSON.parse(localStorage.getItem("moneyNotified") || "[]"); } catch { /* starts empty */ }
-  const { fresh, keep } = pickToNotify(list, told);
-  try { localStorage.setItem("moneyNotified", JSON.stringify(keep)); } catch { /* not saved: the next open may repeat them */ }
-  fresh.forEach((x) => { const [title, body] = alertTexts(x, ctx); notify(title, body); });
-});

@@ -61,6 +61,8 @@ A webhook sends alerts to Discord, Slack, Home Assistant, n8n and similar. Paste
 
 ## What gets sent in the background
 
-Besides your alert kinds, the server also pushes: **sync failures**, **new missing-money gaps** and gaps **older than 3 days**. Each distinct problem is sent **once**, not at every sync.
+The server checks your alerts **every hour and after each sync**, even when the app is closed, and sends each new **urgent** alert (the red ones, such as an overdue bill, a budget that is already over or a balance that will drop below zero) **once**, at most 2 at a time. It is written in the language you chose in the app and follows your alert switches. An alert is sent again only if it went away and came back.
+
+The server also pushes: **sync failures**, **new missing-money gaps** and gaps **older than 3 days**. Each distinct problem is sent **once**, not at every sync.
 
 > **Warning** Telegram and webhooks send the alert text, **including account names and amounts**, over the internet to that service. Turn them on only if you are fine with that.

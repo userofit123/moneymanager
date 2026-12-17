@@ -1,6 +1,6 @@
 # Live development: the app runs the code in this folder instead of the published image.
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
-# server/src or server/migrations changes: docker compose -f docker-compose.yml -f docker-compose.dev.yml restart app
+# server/src, server/migrations or frontend/src/lib changes (the server uses the alert rules too): docker compose -f docker-compose.yml -f docker-compose.dev.yml restart app
 # server/package.json changes (new dependencies): run the up -d --build command again.
 # frontend/ changes: hot reload, nothing to do. https://money.local updates by itself as you save.
 #   The 'vite' container runs the Vite dev server; the app forwards every page and file to it (VITE_DEV_URL).
@@ -17,6 +17,7 @@ services:
     volumes:
       - ./server/src:/app/server/src:ro
       - ./server/migrations:/app/server/migrations:ro
+      - ./frontend/src:/app/frontend/src:ro   # the alert rules the server shares with the app (server/src/alertPush.js)
       - ./CHANGELOG.md:/app/CHANGELOG.md:ro
       - ./CHANGELOG.he.md:/app/CHANGELOG.he.md:ro
   vite:

@@ -4,6 +4,9 @@ What changed in each version. The web app (Docker) and the Windows app share one
 
 Versions follow semantic versioning: **patch** (0.1.1) for fixes, **minor** (0.2.0) for new features, **major** (1.0.0) for changes that need action from you. The newest section is the version being released.
 
+## [Unreleased]
+- **Urgent alerts reach your phone while the app is closed.** Before, an alert such as a late bill, a category over its limit or a balance that will drop below zero only became a notification when you opened the app. Now the server checks every hour and after each sync, and sends each new urgent alert once to the phone app, the browser, ntfy, Telegram and the webhook, whichever you set up. It writes in the language you chose in the app, follows the alert switches in **Settings → Alerts**, sends at most 2 at a time, and sends an alert again only if it went away and came back. Opening the app no longer sends a second copy. The Windows and Linux apps send them too while they run.
+
 ## [0.21.2] - 2026-12-15
 - **Verify login no longer says a verification window is already open when none is.** When the bank's page loaded slowly, the app stopped waiting for the window while it was still opening. The window then stayed open with nobody watching it, so the next **Test** failed and **Verify login** said a window was open or opening, for up to 3 minutes. The window now shows the bank's page within 15 seconds, even while the page is still loading, and a window the app stopped waiting for closes at once. A window nobody looks at no longer holds up a test or a sync.
 - **The automatic sync logs in to each bank once per scheduled time.** Most days it logged in twice, 5 minutes apart. Fewer logins make it less likely that a bank such as Max sees something unusual and asks for a captcha.

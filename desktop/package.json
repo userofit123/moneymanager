@@ -70,6 +70,15 @@
         "to": "web"
       },
       {
+        "from": "../frontend",
+        "to": "frontend",
+        "filter": [
+          "package.json",
+          "src/**",
+          "app_modules/**"
+        ]
+      },
+      {
         "from": "chrome",
         "to": "chrome"
       },
