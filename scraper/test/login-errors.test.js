@@ -1,7 +1,7 @@
 // Which failed logins are retried and marked NO_LOGIN: only an empty reply to ValidateIdData, the request sent before the password.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyReply } from "../login-errors.js";
+import { emptyReply, isBotCheck } from "../login-errors.js";
 
 // the shape israeli-bank-scrapers 6.12.2 gives (lib/helpers/fetch.js), after server.js has added its network summary
 const failed = (req) => new Error(`GENERAL_ERROR: fetchPostWithinPage parse error: Unexpected end of JSON input\nSyntaxError: Unexpected end of JSON input\n    at JSON.parse (<anonymous>), url: https://x/services/ProxyRequestHandler.ashx?reqName=${req}, data: {"id":"***"}, extraHeaders: {}, result:  · sent ValidateIdData; ValidateIdData answered HTTP 200; sent performLogonI; performLogonI answered HTTP 200 · stopped on: x/personalarea/Login`);
@@ -21,4 +21,12 @@ test("other failures that mention ValidateIdData are not", () => {
   assert.equal(emptyReply(new Error("INVALID_PASSWORD: login failed · ValidateIdData answered HTTP 200")), false);
   assert.equal(emptyReply(null), false);
   assert.equal(emptyReply(undefined), false);
+});
+
+test("the bank's robot-check page is recognised by its address, other pages are not", () => {
+  assert.equal(isBotCheck("https://bank.example/7f00/?ssa=1&ssc=https%3A%2F%2Fbank.example%2Flogin&ssk=botmanager_support@radware.com&ssm=2"), true);
+  assert.equal(isBotCheck("https://bank.example/7f00/?ssa=1&ssk=botmanager_support%40radware.com"), true);
+  assert.equal(isBotCheck("https://bank.example/login"), false);
+  assert.equal(isBotCheck("https://bank.example/help?q=botmanager_support@radware.com"), false);
+  assert.equal(isBotCheck(undefined), false);
 });

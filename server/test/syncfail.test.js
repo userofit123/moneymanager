@@ -25,6 +25,14 @@ test("a raw scraper error becomes one plain kind", () => {
   assert.equal(failKind("CHANGE_PASSWORD: login failed"), "bank");
   assert.equal(failKind("ACCOUNT_BLOCKED: login failed"), "bank");
   assert.equal(failKind("OTP_REQUIRED: the bank asked for a one-time code"), "otp");
+  // the bank's robot check came before the login form: never a refused login
+  assert.equal(failKind("NO_LOGIN: BOT_CHECK: the bank's website asked to prove this is not a robot · GENERIC: Waiting for selector failed"), "bot");
+});
+
+test("a robot check tells the person to solve it in Verify login, in both languages", () => {
+  const msg = "NO_LOGIN: BOT_CHECK: the bank's website asked to prove this is not a robot";
+  assert.match(failNotice({ source: "max", label: "Max", msg, locked: false, lang: "en" }).body, /not a robot.*Verify login/);
+  assert.match(failNotice({ source: "max", label: "Max", msg, locked: false, lang: "he" }).body, /רובוט.*אימות כניסה/);
 });
 
 test("the alert is short, in the person's language, and never carries the raw error", () => {

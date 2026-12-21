@@ -4,6 +4,9 @@ What changed in each version. The web app (Docker) and the Windows app share one
 
 Versions follow semantic versioning: **patch** (0.1.1) for fixes, **minor** (0.2.0) for new features, **major** (1.0.0) for changes that need action from you. The newest section is the version being released.
 
+## [Unreleased]
+- **A robot check at the bank no longer locks the connection.** When a bank's website (such as Max) shows its "prove you are not a robot" page, the login form never opens and your password is not sent. Before, the app counted this as a refused login and paused the connection after two of them, with a message saying the login details might be wrong. Now it says plainly that the bank asked for a robot check and that **Verify login** gets past it, and it no longer counts toward the pause.
+
 ## [0.22.0] - 2026-12-18
 - **Urgent alerts reach your phone while the app is closed.** Before, an alert such as a late bill, a category over its limit or a balance that will drop below zero only became a notification when you opened the app. Now the server checks every hour and after each sync, and sends each new urgent alert once to the phone app, the browser, ntfy, Telegram and the webhook, whichever you set up. It writes in the language you chose in the app, follows the alert switches in **Settings → Alerts**, sends at most 2 at a time, and sends an alert again only if it went away and came back. Opening the app no longer sends a second copy. The Windows and Linux apps send them too while they run.
 

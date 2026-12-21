@@ -4,12 +4,14 @@ import { q } from "./db.js";
 import { PROVIDERS, baseOf } from "./connections.js";
 
 // The kind of problem behind a raw error. The scraper sends "<errorType>: <details>" (israeli-bank-scrapers errorType values).
-// login, bank and unsure count toward the lock (connections.js); site never does.
+// login, bank and unsure count toward the lock (connections.js); site and bot never do.
 export function failKind(msg) {
   const m = String(msg || "");
   if (/^(OTP_REQUIRED|TWO_FACTOR_RETRIEVER_MISSING)\b/.test(m)) return "otp";
   if (/^INVALID_PASSWORD\b/.test(m) || /^Wise .*HTTP 40[13]\b/.test(m)) return "login";
   if (/^(CHANGE_PASSWORD|ACCOUNT_BLOCKED)\b/.test(m)) return "bank";
+  // the bank's site showed its "not a robot" check before the login form (scraper/login-errors.js isBotCheck): only a person can get past it
+  if (/^NO_LOGIN: BOT_CHECK:/.test(m)) return "bot";
   // certainly not a refused login: the password never reached the bank (NO_LOGIN:, a verification window was open), the bank had
   // accepted the login (AFTER_LOGIN:), or Wise failed with anything but HTTP 401/403 (a token has no password to lock)
   if (/^(NO_LOGIN|AFTER_LOGIN):/.test(m) || /^Wise\b/.test(m) || /^A verification window is open\b/.test(m)) return "site";
@@ -21,6 +23,7 @@ const T = {
   en: {
     title: (n) => `Money · ${n} was not updated`,
     site: "The bank's website had a problem during the sync. It will try again on its own.",
+    bot: "The bank's website asked to prove you are not a robot, so the sync could not log in. Press Verify login (Settings → Connections), solve the check, then sync.",
     login: "The bank did not accept the login. Check the login details in Settings → Connections.",
     unsure: "The sync stopped during the login. The bank's website may have had a problem, or the login details may be wrong. Check them in Settings → Connections.",
     bank: "The bank wants a new password or has blocked the account. Sort it out on the bank's website, then update the login in Settings → Connections.",
@@ -31,6 +34,7 @@ const T = {
   he: {
     title: (n) => `Money · ${n} לא עודכן`,
     site: "באתר של הבנק הייתה תקלה בזמן הסנכרון. ניסיון נוסף יתבצע אוטומטית.",
+    bot: "אתר הבנק ביקש להוכיח שאתם לא רובוט, ולכן הסנכרון לא הצליח להתחבר. לחצו על ״אימות כניסה״ (הגדרות ← חיבורים), עברו את הבדיקה ואז סנכרנו.",
     login: "הבנק לא קיבל את פרטי ההתחברות. בדקו אותם בהגדרות ← חיבורים.",
     unsure: "הסנכרון נעצר בזמן ההתחברות. ייתכן שהייתה תקלה באתר הבנק, או שפרטי ההתחברות שגויים. בדקו אותם בהגדרות ← חיבורים.",
     bank: "הבנק מבקש סיסמה חדשה או שחסם את החשבון. סדרו את זה באתר הבנק, ואז עדכנו את פרטי ההתחברות בהגדרות ← חיבורים.",
@@ -50,7 +54,7 @@ export function failNotice({ source, label, msg, locked, lang }) {
   const L = T[lang === "he" ? "he" : "en"], kind = failKind(msg), b = baseOf(source || "");
   const en = PROVIDERS[b]?.label;
   const name = lang === "he" && HE_NAME[b] && en && String(label).startsWith(en) ? HE_NAME[b] + String(label).slice(en.length) : label;
-  const body = !locked || kind === "otp" ? L[kind] : kind === "site" || kind === "unsure" ? L.locked : `${L[kind]}\n${L.paused}`;
+  const body = !locked || kind === "otp" ? L[kind] : kind === "site" || kind === "bot" || kind === "unsure" ? L.locked : `${L[kind]}\n${L.paused}`;
   return { kind, title: L.title(name), body };
 }
 

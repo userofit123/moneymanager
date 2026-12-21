@@ -10,6 +10,8 @@ test("a bank's raw error becomes one plain kind; the app's own sentences stay as
   assert.equal(failKind("fetch failed"), "unsure");
   // certainly not a login attempt
   assert.equal(failKind("NO_LOGIN: another scrape is running"), "site");
+  // the bank's robot check came before the login form
+  assert.equal(failKind("NO_LOGIN: BOT_CHECK: the bank's website asked to prove this is not a robot · GENERIC: Waiting for selector failed"), "bot");
   assert.equal(failKind("NO_LOGIN: scraper HTTP 502"), "site");
   assert.equal(failKind("AFTER_LOGIN: TIMEOUT: the transactions page did not load"), "site");
   assert.equal(failKind("Wise /v2/profiles: fetch failed"), "site");

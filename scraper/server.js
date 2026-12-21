@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer";
 import { createScraper, CompanyTypes } from "israeli-bank-scrapers";
-import { emptyReply } from "./login-errors.js";
+import { emptyReply, isBotCheck } from "./login-errors.js";
 
 const KEY = process.env.SCRAPER_KEY || "";
 // company -> [scraper id, the login fields it needs, its login page (for "Verify login")]
@@ -197,7 +197,7 @@ async function scrape(company, credentials, startDate, profile) {
 async function scrapeOnce(company, credentials, startDate, profile) {
   if (assist && Date.now() - assist.seen < ASSIST_GONE_MS) throw new Error("A verification window is open. Finish or cancel it first.");
   await assistStop(); // a window nobody is watching (the app restarted, or gave up on it) does not hold up a test or a sync
-  let page = null, browser = null, snap = null, snapTimer = null, loggedIn = false;
+  let page = null, browser = null, snap = null, snapTimer = null, loggedIn = false, botCheck = false;
   const frames = []; // every picture taken during this attempt, written to disk only if it fails
   const net = [];
   // The library closes its page when a step fails, so a screenshot taken in the catch below can come back empty. Keep the latest picture of the page while it runs.
@@ -208,7 +208,7 @@ async function scrapeOnce(company, credentials, startDate, profile) {
       companyId: COMPANIES[company], startDate: new Date(startDate), combineInstallments: false, showBrowser: false,
       timeout: 120000, defaultTimeout: 90000, navigationRetryCount: 3, skipCloseBrowser: true, verbose: false, browser,
       viewportSize: { ...VIEW },
-      preparePage: async (p) => { page = p; clearInterval(snapTimer); snapTimer = setInterval(() => grab(p), 1500); p.on("framenavigated", () => setTimeout(() => grab(p), 700)); watchNet(p, net); await look(p); const go = p.goto.bind(p); p.goto = async (...a) => { let r = await go(...a); await settle(p); r = await freshLogin(p, company, go, a, r, net); return r; }; },
+      preparePage: async (p) => { page = p; clearInterval(snapTimer); snapTimer = setInterval(() => grab(p), 1500); p.on("framenavigated", (f) => { if (f === p.mainFrame() && isBotCheck(f.url())) botCheck = true; setTimeout(() => grab(p), 700); }); watchNet(p, net); await look(p); const go = p.goto.bind(p); p.goto = async (...a) => { let r = await go(...a); await settle(p); r = await freshLogin(p, company, go, a, r, net); return r; }; },
     });
     s.onProgress((_, p) => { if (p && p.type === "LOGIN_SUCCESS") loggedIn = true; }); // the bank accepted the login: what fails after it is not a refused login
     const r = await s.scrape(credentials);
@@ -228,6 +228,8 @@ async function scrapeOnce(company, credentials, startDate, profile) {
     if (DEBUG && page) { try { await page.screenshot({ path: `/debug/${company}.png` }); console.log(`debug screenshot: /debug/${company}.png (${page.url().split("?")[0]})`); } catch {} }
     if (e && e.message && net.length && !/ · stopped on:/.test(e.message)) e.message += netNote(net, page);
     if (loggedIn && e && e.message) e.message = "AFTER_LOGIN: " + e.message;
+    // the bank's bot protection showed its "not a robot" page before the login form: the password was never sent, so this is not a refused login
+    else if (botCheck && e) e.message = "NO_LOGIN: BOT_CHECK: the bank's website asked to prove this is not a robot before the login page opened · " + (e.message || "");
     throw e;
   } finally {
     clearInterval(snapTimer);
