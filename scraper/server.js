@@ -98,6 +98,10 @@ async function launch(company, profile) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return puppeteer.launch({ headless: true, userDataDir: dir, args: ARGS, ignoreDefaultArgs: ["--enable-automation"], executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined });
 }
+// The browser's languages as a plain list: Chrome adds the ";q=" weights itself. Weights in this list came out doubled
+// ("he;q=0.9;q=0.9") in the Accept-Language header and inside navigator.languages, which no real browser sends and which bot checks read (MM-42).
+const LANGS = "he-IL,he,en-US,en";
+const TZ = process.env.SCRAPER_TZ || process.env.TZ || "Asia/Jerusalem";
 async function look(page) {
   // The fixed user agent says "Linux". That matches the Docker browser, but on Windows or macOS it contradicts the real browser (platform, fonts, client hints),
   // which bank bot protection notices: sign-in works and the later data request is refused ("Failed to fetch"). Off Linux, use the browser's own, honest string.
@@ -112,7 +116,7 @@ async function look(page) {
     const brands = [{ brand: "Chromium", version: major }, { brand: "Google Chrome", version: major }, { brand: "Not.A/Brand", version: "99" }];
     const cdp = await page.createCDPSession();
     await cdp.send("Network.setUserAgentOverride", {
-      userAgent: ua, acceptLanguage: "he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7", platform: win ? "Win32" : mac ? "MacIntel" : "Linux x86_64",
+      userAgent: ua, acceptLanguage: LANGS, platform: win ? "Win32" : mac ? "MacIntel" : "Linux x86_64",
       userAgentMetadata: { brands, fullVersionList: brands.map((b) => ({ brand: b.brand, version: b.brand === "Not.A/Brand" ? "99.0.0.0" : full })), fullVersion: full, platform: win ? "Windows" : mac ? "macOS" : "Linux", platformVersion: win ? "10.0.0" : mac ? "14.0.0" : "6.5.0", architecture: "x86", model: "", mobile: false, bitness: "64", wow64: false },
     });
   // israeli-bank-scrapers calls page.setUserAgent(...) again at login (Isracard, American Express) with no client hints, which turns them back into "HeadlessChrome". Keep ours.
@@ -120,7 +124,8 @@ async function look(page) {
     const orig = page.setUserAgent.bind(page);
     page.setUserAgent = (u, m) => orig(typeof u === "string" ? u.replace("HeadlessChrome", "Chrome") : u, m || meta);
   } catch { /* the plain user agent above still applies */ }
-  await page.setExtraHTTPHeaders({ "Accept-Language": "he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7" });
+  // the clock of an Israeli browser: a bank in Israel reads a browser that says Hebrew but keeps UTC time as a robot
+  try { await page.emulateTimezone(TZ); } catch { /* an unknown zone keeps the system one */ }
   await page.evaluateOnNewDocument(() => {
     Object.defineProperty(navigator, "webdriver", { get: () => false });
     if (!window.chrome) window.chrome = { runtime: {}, app: {}, csi() {}, loadTimes() {} }; // a headless browser has no window.chrome, a real one does
