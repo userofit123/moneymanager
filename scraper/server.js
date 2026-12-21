@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer";
 import { createScraper, CompanyTypes } from "israeli-bank-scrapers";
-import { emptyReply, isBotCheck } from "./login-errors.js";
+import { emptyReply, isBotCheck, maxApiTrouble } from "./login-errors.js";
 
 const KEY = process.env.SCRAPER_KEY || "";
 // company -> [scraper id, the login fields it needs, its login page (for "Verify login")]
@@ -235,6 +235,7 @@ async function scrapeOnce(company, credentials, startDate, profile) {
     if (loggedIn && e && e.message) e.message = "AFTER_LOGIN: " + e.message;
     // the bank's bot protection showed its "not a robot" page before the login form: the password was never sent, so this is not a refused login
     else if (botCheck && e) e.message = "NO_LOGIN: BOT_CHECK: the bank's website asked to prove this is not a robot before the login page opened · " + (e.message || "");
+    else if (e && maxApiTrouble(e.message)) e.message = "NO_LOGIN: " + e.message; // Max's login service refused the request itself: the password was not judged
     throw e;
   } finally {
     clearInterval(snapTimer);

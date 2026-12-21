@@ -1,7 +1,7 @@
 // Which failed logins are retried and marked NO_LOGIN: only an empty reply to ValidateIdData, the request sent before the password.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyReply, isBotCheck } from "../login-errors.js";
+import { emptyReply, isBotCheck, maxApiTrouble } from "../login-errors.js";
 
 // the shape israeli-bank-scrapers 6.12.2 gives (lib/helpers/fetch.js), after server.js has added its network summary
 const failed = (req) => new Error(`GENERAL_ERROR: fetchPostWithinPage parse error: Unexpected end of JSON input\nSyntaxError: Unexpected end of JSON input\n    at JSON.parse (<anonymous>), url: https://x/services/ProxyRequestHandler.ashx?reqName=${req}, data: {"id":"***"}, extraHeaders: {}, result:  · sent ValidateIdData; ValidateIdData answered HTTP 200; sent performLogonI; performLogonI answered HTTP 200 · stopped on: x/personalarea/Login`);
@@ -29,4 +29,12 @@ test("the bank's robot-check page is recognised by its address, other pages are 
   assert.equal(isBotCheck("https://bank.example/login"), false);
   assert.equal(isBotCheck("https://bank.example/help?q=botmanager_support@radware.com"), false);
   assert.equal(isBotCheck(undefined), false);
+});
+
+test("Max's login service refusing the request is site trouble; a wrong password is not matched", () => {
+  assert.equal(maxApiTrouble("GENERIC: Error: Max API login request failed (400)"), true);
+  assert.equal(maxApiTrouble("GENERIC: Max API login returned a non-JSON response or challenge"), true);
+  assert.equal(maxApiTrouble("GENERIC: Max API login bootstrap is unavailable or blocked"), true);
+  assert.equal(maxApiTrouble("INVALID_PASSWORD: login failed"), false);
+  assert.equal(maxApiTrouble("GENERIC: Waiting for selector failed"), false);
 });
