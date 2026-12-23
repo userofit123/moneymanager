@@ -786,7 +786,11 @@
       "noneLeft": "Nothing went in. There is nothing left from last month for the jars.",
       "noneFree": "Nothing went in. There is no free money.",
       "onlyLeft": "That was all that was left from last month.",
-      "onlyFree": "That was all the free money."
+      "onlyFree": "That was all the free money.",
+      "poolLeft": "Left for the jars from last month: {amount}.",
+      "poolFree": "Free money for the jars now: {amount}.",
+      "poolNone": "There is nothing to put in now.",
+      "goesIn": "{amount} goes in now"
     }
   },
   "tip": {

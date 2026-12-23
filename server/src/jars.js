@@ -57,8 +57,10 @@ export async function cashNow(c) {
 // a jar's month in sums: s = money in (less money taken out by hand), p = paid out of it, r = taken out by "Reset jars"
 const MONTH_SUMS = "GREATEST(COALESCE(sum(amount) FILTER (WHERE NOT paid AND NOT (reset AND amount < 0)),0),0)::float AS s, GREATEST(-COALESCE(sum(amount) FILTER (WHERE paid),0),0)::float AS p, GREATEST(-COALESCE(sum(amount) FILTER (WHERE reset AND amount < 0 AND NOT paid),0),0)::float AS r";
 
-// one: { id, how } fills only that jar ("Fill jar"; how: see askedOf)
-export async function fillJarsTx(c, month = thisMonth(), one = null) {
+// What a fill may share now: the open jars, the free money, last month's leftover and the pool the jars take from.
+// "leftover" (the usual): this month the jars only share what was left free at the end of last month, less what they
+// already got this month, and never more than is free now. "asap": whatever is free now. Changes nothing.
+export async function poolOf(c, month = thisMonth()) {
   const buffer = +((await c.query("SELECT value FROM settings WHERE key='jars_buffer'")).rows[0]?.value ?? 0);
   // what the app has set aside for bills still to pay, the unspent part of budgets and card purchases not paid yet
   // (worked out by the app, refreshed whenever it is open)
@@ -67,15 +69,19 @@ export async function fillJarsTx(c, month = thisMonth(), one = null) {
   const cfg = (await c.query("SELECT value FROM settings WHERE key='cfg'")).rows[0]?.value || {};
   const free = (await cashNow(c)) - jars.reduce((t, j) => t + Math.max(0, j.balance - (j.outside || 0)), 0) - buffer - reserve; // only the part that sits in your accounts is set aside
   const left = await leftoverOf(c, month);
+  const pool = Math.max(0, cfg.jarFill === "asap" ? free : Math.min(left.last - left.filled, free));
+  return { jars, free, left, pool };
+}
+
+// one: { id, how } fills only that jar ("Fill jar"; how: see askedOf)
+export async function fillJarsTx(c, month = thisMonth(), one = null) {
+  const { jars, free, left, pool } = await poolOf(c, month);
   if (!jars.length) { await saveLeftover(c, left, free); return { applied: 0, total: 0 }; }
   // what a jar received this month can never be more than what it holds now: money taken out again does not count as received
   const held = Object.fromEntries(jars.map((j) => [j.id, j.balance]));
   // payments out of a jar (paid) are spending, not money handed back: they never reopen the month's allowance;
   // money taken out by "Reset jars" (reset) neither: a reset is the final result, the next fill does not top the jar up again
   const received = Object.fromEntries((await c.query(`SELECT jar_id, ${MONTH_SUMS} FROM jar_movements WHERE month=$1 GROUP BY jar_id`, [month])).rows.map((r) => [r.jar_id, Math.min(r.s, Math.max(0, held[r.jar_id] ?? 0) + r.p + r.r)]));
-  // "leftover" (the usual): this month the jars only share what was left free at the end of last month, less what they
-  // already got this month, and never more than is free now. "asap": whatever is free now.
-  const pool = cfg.jarFill === "asap" ? free : Math.max(0, Math.min(left.last - left.filled, free));
   let applied = 0, total = 0;
   const list = one ? jars.filter((j) => j.id === one.id) : jars;
   const asked = one ? (j) => askedOf(j, one.how, received[j.id] || 0) : undefined;
@@ -108,6 +114,10 @@ async function saveLeftover(c, left, free) {
 
 export async function fillJars(month = thisMonth(), one = null) {
   return tx(async (c) => {
+    // one fill at a time, and never during a save (the same lock as putState): the free money is read after it, so two
+    // fills cannot spend the same money
+    await c.query("INSERT INTO app_meta (key,value) VALUES ('rev','1') ON CONFLICT DO NOTHING"); // there is a row to lock
+    await c.query("SELECT value FROM app_meta WHERE key='rev' FOR UPDATE");
     const r = await fillJarsTx(c, month, one);
     if (r.applied) { await audit(c, "Jars filled", `${r.applied} jar${r.applied > 1 ? "s" : ""} received ₪${Math.round(r.total)} for ${month}`); await bumpRev(c); }
     return r;

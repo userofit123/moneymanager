@@ -21,7 +21,7 @@ import { fillChoices } from "../lib/jars.js";
 import "../styles/pages/jars.css"; // this page's own styles
 
 const {
-  t, tk, data, M, home, save, ctx, fm, f0, tx, dstr, catLabel, bufText, setBuffer, bufShown, fillMode, setFillMode, filling, fill, fillJar, askFill, doFill,
+  t, tk, data, M, home, save, ctx, fm, f0, tx, dstr, catLabel, bufText, setBuffer, bufShown, fillMode, setFillMode, filling, fill, fillJar, fillPool, askFill, doFill,
   menu, toggleMenu, hist, histName, noteText, amtText, histOpen, HIST_N, allOf, allKind, openAll, allName, allHist, allKinds,
   openNew, openEdit, doneAsk, askDone, doDone, delAsk, askDel, doDel, relAmt, relAsk, doRelease, why, resetAsk, resetShow, askReset, doReset,
   payoff, kindOf, stLabel, stTip, priTip, catTip, etaShow, etaTip, statTips, lateText, ringText, RC, KI, col, monthLine, pay,
@@ -185,7 +185,7 @@ onMounted(() => { data.start(); });
       <div class="flex" style="justify-content:flex-end;gap:10px"><button type="button" class="btn o" data-a="close" @click="delAsk = null">{{ t("jars.cancel") }}</button><button type="button" class="btn r" data-a="jarDelYes" @click="doDel">{{ t("jars.menu.del") }}</button></div>
     </BaseSheet>
 
-    <JarFill :jar="fillJar" :mode="fillMode" @close="askFill(null)" @fill="doFill" />
+    <JarFill :jar="fillJar" :pool="fillPool" :mode="fillMode" @close="askFill(null)" @fill="doFill" />
 
     <JarsReset :open="resetAsk" :plan="resetShow" @close="resetAsk = false" @yes="doReset" />
 

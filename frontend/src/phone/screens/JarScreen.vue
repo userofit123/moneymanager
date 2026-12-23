@@ -22,7 +22,7 @@ import { jarActions, askDoneOf } from "./jarParts.js";
 
 const props = defineProps({ id: { type: String, default: null } });
 const J = useJars();
-const { fillMode, fillJar, askFill, doFill, t, tk, data, S, M, save, ctx, fm, tx, dstr, histOf, noteText, amtText, amtCls, ofKind, allKinds, col, goalLine, GCLS, doneLine, goalFix, moveJarTo, reopenJar } = J;
+const { fillMode, fillJar, fillPool, askFill, doFill, t, tk, data, S, M, save, ctx, fm, tx, dstr, histOf, noteText, amtText, amtCls, ofKind, allKinds, col, goalLine, GCLS, doneLine, goalFix, moveJarTo, reopenJar } = J;
 const nav = usePhoneNav();
 onMounted(() => data.start());
 const P = (k, o, n) => t("phone.jars." + k, o || {}, n);
@@ -91,7 +91,7 @@ const priOptions = computed(() => (M.value?.jars || []).map((x, k) => ({ value: 
     </ListGroup>
 
     <PickerSheet v-if="jar" :open="pickPri" required :title="t('jars.pick')" :options="priOptions" :model-value="jar.ix + 1" @update:open="pickPri = $event" @update:model-value="(v) => save((s) => moveJarTo(s, jar.id, +v))" />
-    <JarFill :jar="fillJar" :mode="fillMode" @close="askFill(null)" @fill="doFill" />
+    <JarFill :jar="fillJar" :pool="fillPool" :mode="fillMode" @close="askFill(null)" @fill="doFill" />
     <ActionSheet v-model:open="more" :title="raw ? tx(raw.n) : ''" :actions="actions" />
   </PhoneScreen>
 </template>

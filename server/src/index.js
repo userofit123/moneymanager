@@ -16,7 +16,7 @@ import { saveDoc, sendDoc } from "./docs.js";
 import { ingest } from "./sources/ingest.js";
 import { parseWiseCsv, parseBankCsv } from "./sources/csv.js";
 import { seedDemo } from "./seed.js";
-import { fillJars, readJars } from "./jars.js";
+import { fillJars, readJars, poolOf } from "./jars.js";
 import { sendNtfy, sendNtfyOnly, ntfyProblem, ntfyUrl, channelStatus, saveChannel, removeChannel, sendChannel, pushKey, pushSubscribe, pushUnsubscribe, pushStatus, sendPush, inboxAdd, inboxRead } from "./notify.js";
 import { listConnections, saveCreds, removeCreds, unlock, getCreds, markAssisted, FIELDS, PROVIDERS, baseOf, validId, nextId, setNickname } from "./connections.js";
 import * as auth from "./auth.js";
@@ -356,6 +356,8 @@ app.post("/api/gaps/:id/:action", json, wrap(async (req, res) => {
   res.json(r);
 }));
 app.post("/api/jars/fill", wrap(async (_req, res) => { const r = await fillJars(); res.json({ ...r, jars: await readJars({ query: q }) }); }));
+// what a fill may share right now (the "Fill jar" window says it before asking how much)
+app.get("/api/jars/pool", wrap(async (_req, res) => { const { pool } = await poolOf({ query: q }); res.json({ pool: Math.round(pool * 100) / 100 }); }));
 // "Fill jar": only that jar. amount: "monthly", "rest" or a number. Its own address, so a server without it says "not found"
 // instead of filling every jar.
 app.post("/api/jars/:id/fill", json, wrap(async (req, res) => {

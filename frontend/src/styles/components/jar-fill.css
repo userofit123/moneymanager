@@ -8,12 +8,18 @@
 
 .jfl-b {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  column-gap: 12px;
   width: 100%;
   min-height: 44px;
   text-align: start;
+}
+
+/* what really goes in, when the jars have less than the choice */
+.jfl-n {
+  flex-basis: 100%;
 }
 
 .jfl-l {
@@ -21,23 +27,20 @@
   margin-bottom: 6px;
 }
 
-.jfl-r {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 8px;
+.jfl-f {
+  margin-bottom: 16px;
 }
 
-.jfl-r .kin {
-  flex: 1;
-  min-width: 0;
-}
-
-.jfl-r .kin input {
+.jfl-f .kin input {
   width: 100%;
   min-width: 0;
 }
 
 .jfl-e {
   color: var(--neg);
-  margin-bottom: 8px;
+  margin-top: 8px;
+}
+
+.jfl-s {
+  margin-top: 8px;
 }

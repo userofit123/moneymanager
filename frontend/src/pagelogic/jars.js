@@ -64,7 +64,14 @@ export function useJars() {
   // "Fill jar" (one jar, components/JarFill.vue): asks how much, then fills from the same money as "Fill now".
   const fillId = ref(null);
   const fillJar = computed(() => (fillId.value == null ? null : M.value?.jars.find((x) => x.id === fillId.value) || null));
-  const askFill = (id) => { menu.value = null; fillId.value = id; };
+  // fillPool: what a fill may take now, for the window to say; null until it arrives (or when it cannot be fetched)
+  const fillPool = ref(null);
+  const askFill = (id) => {
+    menu.value = null; fillId.value = id;
+    if (id == null) return; // closing: the number stays while the window fades out
+    fillPool.value = null;
+    data.api("/api/jars/pool").then((r) => { if (fillId.value === id && Number.isFinite(r.pool)) fillPool.value = r.pool; }).catch(() => {});
+  };
   // how: "monthly", "rest" or a typed number; amount: the sum that was asked for
   const doFill = (how, amount) => {
     const j = fillJar.value; fillId.value = null; if (!j) return;
@@ -168,7 +175,7 @@ export function useJars() {
 
   return {
     t, tk, locale, data, S, M, home, mlab, save, ctx, fm, f0, tx, dstr, catLabel,
-    bufText, setBuffer, bufShown, BUF_PRESETS, fillMode, setFillMode, filling, fill, fillJar, askFill, doFill,
+    bufText, setBuffer, bufShown, BUF_PRESETS, fillMode, setFillMode, filling, fill, fillJar, fillPool, askFill, doFill,
     menu, toggleMenu, histOf, hist, histName, noteText, amtText, amtCls, histOpen, HIST_N, allOf, allKind, openAll, allName, ofKind, allHist, allKinds,
     openNew, openEdit, doneAsk, askDone, doDone, delAsk, askDel, doDel, relAmt, relAsk, doRelease, why, resetAsk, resetShow, askReset, doReset,
     payoff, kindOf, stLabel, stBody, stTip, priTip, catTip, etaWhen, etaShow, etaTip, statTips, lateText, ringText, RC, KI, col, monthLine, pay,

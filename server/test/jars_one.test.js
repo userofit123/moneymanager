@@ -2,7 +2,7 @@
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { reset, pool, q, jarsAsap } from "./helpers.js";
-const { fillJars } = await import("../src/jars.js");
+const { fillJars, poolOf } = await import("../src/jars.js");
 
 before(async () => {
   await reset();
@@ -46,4 +46,21 @@ test("one jar: with last month's leftover, it takes from that only and counts ag
   assert.equal((await fill(803, 500, "2027-01")).total, 500);
   assert.equal((await fill(801, "monthly", "2027-01")).total, 200);
   assert.deepEqual(await bals(), [200, 0, 500]);
+});
+
+test("two fills at once never spend the same money twice", async () => {
+  await jarsAsap();
+  await q("UPDATE jars SET balance=0, target=0");
+  await q("UPDATE accounts SET balance=0");
+  await q("UPDATE accounts SET balance=1000 WHERE name='Bank Hapoalim'");
+  assert.equal((await poolOf({ query: q }, "2027-02")).pool, 1000);
+  await Promise.all([1, 2, 3].map(() => q("SELECT pg_sleep(0.05)"))); // connections already open, so the two really overlap
+  const [a, b] = await Promise.all([fill(801, 1000, "2027-02"), fill(802, 1000, "2027-02")]);
+  assert.equal(a.total + b.total, 1000);
+  assert.equal((await poolOf({ query: q }, "2027-02")).pool, 0);
+  // and with no version row yet, there is still one to lock
+  await q("DELETE FROM app_meta WHERE key='rev'");
+  await q("UPDATE jars SET balance=0");
+  const [c, d] = await Promise.all([fill(801, 1000, "2027-03"), fill(802, 1000, "2027-03")]);
+  assert.equal(c.total + d.total, 1000);
 });
