@@ -13,6 +13,7 @@ import { toast } from "../core/toast.js";
 import { tx } from "../core/heText.js";
 import { catLabel } from "../core/cats.js";
 import { TP } from "../core/tooltip.js";
+import { sendJson } from "../core/http.js";
 import { fm, f0 } from "../format.js";
 import { dstr } from "../dates.js";
 import { isolateNumbers } from "../core/polish.js";
@@ -47,15 +48,29 @@ export function useJars() {
   });
 
   const filling = ref(false);
-  async function fill() {
+  // said(answer) is the message shown after.
+  async function runFill(path, opt, said) {
+    if (filling.value) return;
     filling.value = true;
     try {
-      const j = await data.api("/api/jars/fill", { method: "POST" });
-      toast(j.applied ? t("jars.filled", { n: j.applied, amount: fm(j.total || 0) }, j.applied) : t("jarp.nothing"), { title: t("nav.jars") });
+      const j = await data.api(path, opt);
+      toast(said(j), { title: t("nav.jars") });
       await data.load();
     } catch (e) { toast(tx(e.message || t("jars.saveFailed")), { kind: "err" }); }
     filling.value = false;
   }
+  const fill = () => runFill("/api/jars/fill", { method: "POST" }, (j) => (j.applied ? t("jars.filled", { n: j.applied, amount: fm(j.total || 0) }, j.applied) : t("jarp.nothing")));
+
+  // "Fill jar" (one jar, components/JarFill.vue): asks how much, then fills from the same money as "Fill now".
+  const fillId = ref(null);
+  const fillJar = computed(() => (fillId.value == null ? null : M.value?.jars.find((x) => x.id === fillId.value) || null));
+  const askFill = (id) => { menu.value = null; fillId.value = id; };
+  // how: "monthly", "rest" or a typed number; amount: the sum that was asked for
+  const doFill = (how, amount) => {
+    const j = fillJar.value; fillId.value = null; if (!j) return;
+    const left = fillMode.value === "leftover";
+    runFill("/api/jars/" + j.id + "/fill", sendJson("POST", { amount: how }), (r) => (!r.total ? t(left ? "jars.one.noneLeft" : "jars.one.noneFree") : t("jars.one.done", { amount: fm(r.total), name: tx(j.n) }) + (r.total < amount - 0.5 ? " " + t(left ? "jars.one.onlyLeft" : "jars.one.onlyFree") : "")));
+  };
 
   // The ⋯ menu and the history menu: { id, kind: "more" | "hist", btn }.
   const menu = ref(null);
@@ -153,7 +168,7 @@ export function useJars() {
 
   return {
     t, tk, locale, data, S, M, home, mlab, save, ctx, fm, f0, tx, dstr, catLabel,
-    bufText, setBuffer, bufShown, BUF_PRESETS, fillMode, setFillMode, filling, fill,
+    bufText, setBuffer, bufShown, BUF_PRESETS, fillMode, setFillMode, filling, fill, fillJar, askFill, doFill,
     menu, toggleMenu, histOf, hist, histName, noteText, amtText, amtCls, histOpen, HIST_N, allOf, allKind, openAll, allName, ofKind, allHist, allKinds,
     openNew, openEdit, doneAsk, askDone, doDone, delAsk, askDel, doDel, relAmt, relAsk, doRelease, why, resetAsk, resetShow, askReset, doReset,
     payoff, kindOf, stLabel, stBody, stTip, priTip, catTip, etaWhen, etaShow, etaTip, statTips, lateText, ringText, RC, KI, col, monthLine, pay,

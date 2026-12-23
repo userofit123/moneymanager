@@ -769,6 +769,24 @@
         "noBills": "There are no bills yet",
         "pickBill": "Choose the bill to cover"
       }
+    },
+    "one": {
+      "item": "Fill jar",
+      "title": "Fill {name}",
+      "monthly": "Monthly amount",
+      "monthRest": "Rest of this month's amount",
+      "monthDone": "This month's amount is already in.",
+      "rest": "All that's missing",
+      "put": "Put in",
+      "bad": "Type an amount above 0.",
+      "tooMuch": "At most {amount} fits in this jar.",
+      "fromLeft": "Uses only money you didn't spend last month.",
+      "fromFree": "Uses only free money.",
+      "done": "{amount} put into {name}.",
+      "noneLeft": "Nothing went in. There is nothing left from last month for the jars.",
+      "noneFree": "Nothing went in. There is no free money.",
+      "onlyLeft": "That was all that was left from last month.",
+      "onlyFree": "That was all the free money."
     }
   },
   "tip": {

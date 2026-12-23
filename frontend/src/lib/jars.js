@@ -297,6 +297,13 @@ export function releaseJars(S, over, ctx) {
   L.forEach((j) => { const t = take[j.id]; if (!(t > 0)) return; j.balNote = "Released back to free money"; const l = jset(j, "bal", r2(j.bal - t), ctx); if (l) logs.push(l); });
   return logs;
 }
+// "Fill jar" (one jar): the amounts it offers, from a jar of jarsModel. monthly: what is left of this month's monthly amount
+// (null: no monthly amount; 0: already in). rest: all it is missing (null: no target). room: the most that fits (0: full).
+// The server works the same amounts out again when it fills (server/src/jars.js askedOf).
+export function fillChoices(j) {
+  const room = j.open ? Infinity : Math.max(0, r2(j.need - j.bal));
+  return { room, monthly: j.capE > 0 ? Math.max(0, r2(Math.min(j.capE - j.got, room))) : null, rest: j.open ? null : room };
+}
 // "Reset jars": all the money in the open jars (only the part that sits in your accounts) is taken out and shared again,
 // in order of priority. Jars with a target get up to their target first (a pay-off jar's target is what is owed, and what
 // was already paid back counts towards it). What is left goes to the jars with no target, shared by their monthly amounts

@@ -1,7 +1,7 @@
 // The Jars page's numbers: what is free, the monthly fill, each jar's state, goals and completed jars.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { jarsModel, takeBackAmt, releaseJars, jarCtx } from "../src/lib/jars.js";
+import { jarsModel, takeBackAmt, releaseJars, jarCtx, fillChoices } from "../src/lib/jars.js";
 
 const NOW = new Date(2026, 9, 17, 12); // 17 Oct 2026
 const base = () => ({
@@ -117,4 +117,12 @@ test("take back from the jars: one take-back is enough when a jar pays a payment
   const F2 = jarsModel(S2, NOW).F;
   assert.ok(F2.jarsOver < 1);
   assert.equal(takeBackAmt(F2.jarsOver, F2.inJars), 0);
+});
+
+test("Fill jar offers what is left of the monthly amount and what is missing", () => {
+  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 200, capE: 300, got: 0 }), { room: 800, monthly: 300, rest: 800 });
+  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 900, capE: 300, got: 0 }), { room: 100, monthly: 100, rest: 100 }); // the monthly amount is more than what is missing
+  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 300, capE: 300, got: 300 }), { room: 700, monthly: 0, rest: 700 }); // already in this month
+  assert.deepEqual(fillChoices({ open: true, need: 0, bal: 50, capE: null, got: 0 }), { room: Infinity, monthly: null, rest: null }); // no target, no monthly amount
+  assert.equal(fillChoices({ open: false, need: 1000, bal: 1000, capE: 0, got: 0 }).room, 0);
 });

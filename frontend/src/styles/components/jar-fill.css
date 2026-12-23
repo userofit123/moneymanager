@@ -1,0 +1,43 @@
+/* "Fill jar" (components/JarFill.vue): the ready amounts one under the other, then a typed amount. */
+
+.jfl {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.jfl-b {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  text-align: start;
+}
+
+.jfl-l {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.jfl-r {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.jfl-r .kin {
+  flex: 1;
+  min-width: 0;
+}
+
+.jfl-r .kin input {
+  width: 100%;
+  min-width: 0;
+}
+
+.jfl-e {
+  color: var(--neg);
+  margin-bottom: 8px;
+}

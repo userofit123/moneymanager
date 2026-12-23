@@ -201,6 +201,7 @@ const HISTORY = {
   "Gap reviewed": "הפער נבדק",
   "Hid a merchant": "עסק הוסתר",
   "Jars filled": "קופות מולאו",
+  "Type an amount above 0.": "הקלידו סכום גדול מ־0.",
   "Joined bills": "תשלומים קבועים אוחדו לאחד",
   "Kept bill": "תשלום קבוע נשמר",
   "Kept bills apart": "תשלומים קבועים נשארו נפרדים",

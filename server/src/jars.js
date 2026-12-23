@@ -9,6 +9,7 @@
 //   asap:                 whatever is free now; a fill that could not happen yet (not enough money) is retried on the next
 //                         run, so a jar that did not get its money this month takes it as soon as money is available
 // Always in priority order. Every fill is recorded.
+// "Fill jar" (one jar, asked for by the person) is the same fill from the same money, limited to that jar and the amount chosen.
 import { tx, audit, bumpRev } from "./db.js";
 
 export const thisMonth = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -27,10 +28,19 @@ export const wantOf = (j, received = 0, now = new Date()) => {
   return Math.max(0, Math.min(cap - received, open ? Infinity : Math.max(0, j.target - j.balance)));
 };
 
-export function allocate(free, jars, received = {}) {
+// What one jar is asked to take with "Fill jar": "monthly" (what is left of its monthly amount), "rest" (all it is missing
+// to its target) or a typed amount. Never beyond the target.
+export function askedOf(j, how, received = 0, now = new Date()) {
+  const room = j.target > 0 ? Math.max(0, j.target - j.balance) : Infinity;
+  if (how === "monthly") return capOf(j, received, now) > 0 ? wantOf(j, received, now) : 0;
+  if (how === "rest") return j.target > 0 ? room : 0;
+  return Math.max(0, Math.min(+how || 0, room));
+}
+
+export function allocate(free, jars, received = {}, want = (j) => wantOf(j, received[j.id] || 0)) {
   let rem = Math.max(0, +free || 0);
   return [...jars].sort((a, b) => a.priority - b.priority).map((j) => {
-    let give = Math.max(0, Math.min(rem, wantOf(j, received[j.id] || 0)));
+    let give = Math.max(0, Math.min(rem, want(j)));
     give = give < 0.01 ? 0 : +give.toFixed(2); // a fraction of an agora left over from adding up balances is not money: it must not count as a fill
     rem -= give;
     return { id: j.id, give, balance: j.target > 0 ? Math.min(j.target, j.balance + give) : j.balance + give };
@@ -47,7 +57,8 @@ export async function cashNow(c) {
 // a jar's month in sums: s = money in (less money taken out by hand), p = paid out of it, r = taken out by "Reset jars"
 const MONTH_SUMS = "GREATEST(COALESCE(sum(amount) FILTER (WHERE NOT paid AND NOT (reset AND amount < 0)),0),0)::float AS s, GREATEST(-COALESCE(sum(amount) FILTER (WHERE paid),0),0)::float AS p, GREATEST(-COALESCE(sum(amount) FILTER (WHERE reset AND amount < 0 AND NOT paid),0),0)::float AS r";
 
-export async function fillJarsTx(c, month = thisMonth()) {
+// one: { id, how } fills only that jar ("Fill jar"; how: see askedOf)
+export async function fillJarsTx(c, month = thisMonth(), one = null) {
   const buffer = +((await c.query("SELECT value FROM settings WHERE key='jars_buffer'")).rows[0]?.value ?? 0);
   // what the app has set aside for bills still to pay, the unspent part of budgets and card purchases not paid yet
   // (worked out by the app, refreshed whenever it is open)
@@ -66,7 +77,9 @@ export async function fillJarsTx(c, month = thisMonth()) {
   // already got this month, and never more than is free now. "asap": whatever is free now.
   const pool = cfg.jarFill === "asap" ? free : Math.max(0, Math.min(left.last - left.filled, free));
   let applied = 0, total = 0;
-  for (const p of allocate(pool, jars, received)) {
+  const list = one ? jars.filter((j) => j.id === one.id) : jars;
+  const asked = one ? (j) => askedOf(j, one.how, received[j.id] || 0) : undefined;
+  for (const p of allocate(pool, list, received, asked)) {
     if (p.give <= 0) continue;
     await c.query("UPDATE jars SET balance=$2, last_filled=$3 WHERE id=$1", [p.id, p.balance, month]);
     await c.query("INSERT INTO jar_movements (jar_id,amount,note,month) VALUES ($1,$2,$3,$4)", [p.id, p.give, `Auto-fill ${month}`, month]);
@@ -93,9 +106,9 @@ async function saveLeftover(c, left, free) {
   await c.query("INSERT INTO settings (key,value) VALUES ('jars_leftover',$1) ON CONFLICT (key) DO UPDATE SET value=$1", [JSON.stringify(v)]);
 }
 
-export async function fillJars(month = thisMonth()) {
+export async function fillJars(month = thisMonth(), one = null) {
   return tx(async (c) => {
-    const r = await fillJarsTx(c, month);
+    const r = await fillJarsTx(c, month, one);
     if (r.applied) { await audit(c, "Jars filled", `${r.applied} jar${r.applied > 1 ? "s" : ""} received ₪${Math.round(r.total)} for ${month}`); await bumpRev(c); }
     return r;
   });

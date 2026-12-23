@@ -4,6 +4,9 @@ What changed in each version. The web app (Docker) and the Windows app share one
 
 Versions follow semantic versioning: **patch** (0.1.1) for fixes, **minor** (0.2.0) for new features, **major** (1.0.0) for changes that need action from you. The newest section is the version being released.
 
+## [Unreleased]
+- **Fill one jar.** A jar's ⋯ menu has **Fill jar**: put in its monthly amount, all it is missing, or an amount you type. It takes from the same money as **Fill now**.
+
 ## [0.22.1] - 2026-12-22
 - **Max logs in a new way that skips its robot check.** Since early December, Max's website showed a "prove you are not a robot" page to the app before every automatic sync. The app now signs in to Max through the same service Max's own website uses behind the scenes (bank-scraper library 6.13.3), so the robot page should no longer be in the way. If Max's sign-in service refuses a request, the app says the bank's website had a problem instead of pausing Max as if the password were wrong.
 - **A robot check at the bank no longer locks the connection.** When a bank's website (such as Max) shows its "prove you are not a robot" page, the login form never opens and your password is not sent. Before, the app counted this as a refused login and paused the connection after two of them, with a message saying the login details might be wrong. Now it says plainly that the bank asked for a robot check and that **Verify login** gets past it, and it no longer counts toward the pause.

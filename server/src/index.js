@@ -356,6 +356,13 @@ app.post("/api/gaps/:id/:action", json, wrap(async (req, res) => {
   res.json(r);
 }));
 app.post("/api/jars/fill", wrap(async (_req, res) => { const r = await fillJars(); res.json({ ...r, jars: await readJars({ query: q }) }); }));
+// "Fill jar": only that jar. amount: "monthly", "rest" or a number. Its own address, so a server without it says "not found"
+// instead of filling every jar.
+app.post("/api/jars/:id/fill", json, wrap(async (req, res) => {
+  const amount = req.body?.amount;
+  if (!(amount === "monthly" || amount === "rest" || (Number.isFinite(amount) && amount >= 0.01))) return res.status(400).json({ error: "Type an amount above 0." });
+  const r = await fillJars(undefined, { id: Number(req.params.id), how: amount }); res.json({ ...r, jars: await readJars({ query: q }) });
+}));
 // ---------- accounts you make yourself ----------
 const bad = (res, e) => res.status(400).json({ error: e.message });
 app.post("/api/accounts", json, wrap(async (req, res) => { try { res.json(await createAccount(req.body || {})); } catch (e) { bad(res, e); } }));
