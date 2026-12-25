@@ -4,7 +4,7 @@ What changed in each version. The web app (Docker) and the Windows app share one
 
 Versions follow semantic versioning: **patch** (0.1.1) for fixes, **minor** (0.2.0) for new features, **major** (1.0.0) for changes that need action from you. The newest section is the version being released.
 
-## [Unreleased]
+## [0.23.0] - 2026-12-25
 - **Fill one jar.** A jar's ⋯ menu has **Fill jar**: put in its monthly amount, all it is missing, or an amount you type. It takes from the same money as **Fill now**, and the window says how much that is.
 - **Two fills at the same moment can no longer use the same money twice.**
 
