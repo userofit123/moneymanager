@@ -9,7 +9,7 @@
 //   asap:                 whatever is free now; a fill that could not happen yet (not enough money) is retried on the next
 //                         run, so a jar that did not get its money this month takes it as soon as money is available
 // Always in priority order. Every fill is recorded.
-// "Fill jar" (one jar, asked for by the person) is the same fill from the same money, limited to that jar and the amount chosen.
+// "Fill jar" (one jar, asked for by the person) puts in exactly what was chosen: none of the rules above limit it.
 import { tx, audit, bumpRev } from "./db.js";
 
 export const thisMonth = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -28,19 +28,17 @@ export const wantOf = (j, received = 0, now = new Date()) => {
   return Math.max(0, Math.min(cap - received, open ? Infinity : Math.max(0, j.target - j.balance)));
 };
 
-// What one jar is asked to take with "Fill jar": "monthly" (what is left of its monthly amount), "rest" (all it is missing
-// to its target) or a typed amount. Never beyond the target.
+// What "Fill jar" puts into one jar: "monthly" (its whole monthly amount, as often as asked, past the target too), "rest"
+// (all it is missing to its target) or a typed amount.
 export function askedOf(j, how, received = 0, now = new Date()) {
-  const room = j.target > 0 ? Math.max(0, j.target - j.balance) : Infinity;
-  if (how === "monthly") return capOf(j, received, now) > 0 ? wantOf(j, received, now) : 0;
-  if (how === "rest") return j.target > 0 ? room : 0;
-  return Math.max(0, Math.min(+how || 0, room));
+  const amount = how === "monthly" ? capOf(j, received, now) || 0 : how === "rest" ? (j.target > 0 ? j.target - j.balance : 0) : +how || 0;
+  return Math.max(0, +amount.toFixed(2));
 }
 
-export function allocate(free, jars, received = {}, want = (j) => wantOf(j, received[j.id] || 0)) {
+export function allocate(free, jars, received = {}) {
   let rem = Math.max(0, +free || 0);
   return [...jars].sort((a, b) => a.priority - b.priority).map((j) => {
-    let give = Math.max(0, Math.min(rem, want(j)));
+    let give = Math.max(0, Math.min(rem, wantOf(j, received[j.id] || 0)));
     give = give < 0.01 ? 0 : +give.toFixed(2); // a fraction of an agora left over from adding up balances is not money: it must not count as a fill
     rem -= give;
     return { id: j.id, give, balance: j.target > 0 ? Math.min(j.target, j.balance + give) : j.balance + give };
@@ -73,27 +71,49 @@ export async function poolOf(c, month = thisMonth()) {
   return { jars, free, left, pool };
 }
 
-// one: { id, how } fills only that jar ("Fill jar"; how: see askedOf)
-export async function fillJarsTx(c, month = thisMonth(), one = null) {
+// what each jar received this month. It can never be more than what the jar holds now: money taken out again does not count
+// as received. Payments out of a jar (paid) are spending, not money handed back: they never reopen the month's allowance;
+// money taken out by "Reset jars" (reset) neither: a reset is the final result, the next fill does not top the jar up again
+async function receivedOf(c, month, jars) {
+  const held = Object.fromEntries(jars.map((j) => [j.id, j.balance]));
+  return Object.fromEntries((await c.query(`SELECT jar_id, ${MONTH_SUMS} FROM jar_movements WHERE month=$1 GROUP BY jar_id`, [month])).rows.map((r) => [r.jar_id, Math.min(r.s, Math.max(0, held[r.jar_id] ?? 0) + r.p + r.r)]));
+}
+async function putIn(c, id, amount, balance, note, month) {
+  await c.query("UPDATE jars SET balance=$2, last_filled=$3 WHERE id=$1", [id, balance, month]);
+  await c.query("INSERT INTO jar_movements (jar_id,amount,note,month) VALUES ($1,$2,$3,$4)", [id, amount, note, month]);
+}
+
+export async function fillJarsTx(c, month = thisMonth()) {
   const { jars, free, left, pool } = await poolOf(c, month);
   if (!jars.length) { await saveLeftover(c, left, free); return { applied: 0, total: 0 }; }
-  // what a jar received this month can never be more than what it holds now: money taken out again does not count as received
-  const held = Object.fromEntries(jars.map((j) => [j.id, j.balance]));
-  // payments out of a jar (paid) are spending, not money handed back: they never reopen the month's allowance;
-  // money taken out by "Reset jars" (reset) neither: a reset is the final result, the next fill does not top the jar up again
-  const received = Object.fromEntries((await c.query(`SELECT jar_id, ${MONTH_SUMS} FROM jar_movements WHERE month=$1 GROUP BY jar_id`, [month])).rows.map((r) => [r.jar_id, Math.min(r.s, Math.max(0, held[r.jar_id] ?? 0) + r.p + r.r)]));
   let applied = 0, total = 0;
-  const list = one ? jars.filter((j) => j.id === one.id) : jars;
-  const asked = one ? (j) => askedOf(j, one.how, received[j.id] || 0) : undefined;
-  for (const p of allocate(pool, list, received, asked)) {
+  for (const p of allocate(pool, jars, await receivedOf(c, month, jars))) {
     if (p.give <= 0) continue;
-    await c.query("UPDATE jars SET balance=$2, last_filled=$3 WHERE id=$1", [p.id, p.balance, month]);
-    await c.query("INSERT INTO jar_movements (jar_id,amount,note,month) VALUES ($1,$2,$3,$4)", [p.id, p.give, `Auto-fill ${month}`, month]);
+    await putIn(c, p.id, p.give, p.balance, `Auto-fill ${month}`, month);
     applied++; total += p.give;
   }
   left.filled += total;
   await saveLeftover(c, left, free - total);
   return { applied, total };
+}
+
+// "Fill jar" ({ id, how: see askedOf }): puts exactly that into that jar, whatever money is free or left from last month.
+// It counts as received this month, and against the leftover, so a later fill does not give the same money again. press:
+// names one press of the button, so the same press arriving twice goes in once (the last 50 are remembered).
+export async function fillOneTx(c, month, { id, how, press }) {
+  const presses = (await c.query("SELECT value FROM settings WHERE key='jars_presses'")).rows[0]?.value || [];
+  const seen = press && presses.find((x) => x[0] === press);
+  if (seen) return { applied: 0, total: seen[1] };
+  const { jars, free, left } = await poolOf(c, month);
+  const j = jars.find((x) => x.id === id);
+  if (!j) throw Object.assign(new Error("This jar is not there anymore."), { status: 404 });
+  const total = askedOf(j, how, (await receivedOf(c, month, jars))[id] || 0);
+  if (!total) return { applied: 0, total: 0 };
+  await putIn(c, id, total, +(j.balance + total).toFixed(2), "Filled by hand", month);
+  left.filled += total;
+  await saveLeftover(c, left, free - total);
+  if (press) await c.query("INSERT INTO settings (key,value) VALUES ('jars_presses',$1) ON CONFLICT (key) DO UPDATE SET value=$1", [JSON.stringify([...presses, [press, total]].slice(-50))]);
+  return { applied: 1, total };
 }
 
 // Last month's leftover: the free money after the last fill run of each month is kept (setting jars_leftover:
@@ -115,10 +135,10 @@ async function saveLeftover(c, left, free) {
 export async function fillJars(month = thisMonth(), one = null) {
   return tx(async (c) => {
     // one fill at a time, and never during a save (the same lock as putState): the free money is read after it, so two
-    // fills cannot spend the same money
+    // fills cannot spend the same money, and one press cannot go in twice
     await c.query("INSERT INTO app_meta (key,value) VALUES ('rev','1') ON CONFLICT DO NOTHING"); // there is a row to lock
     await c.query("SELECT value FROM app_meta WHERE key='rev' FOR UPDATE");
-    const r = await fillJarsTx(c, month, one);
+    const r = one ? await fillOneTx(c, month, one) : await fillJarsTx(c, month);
     if (r.applied) { await audit(c, "Jars filled", `${r.applied} jar${r.applied > 1 ? "s" : ""} received ₪${Math.round(r.total)} for ${month}`); await bumpRev(c); }
     return r;
   });

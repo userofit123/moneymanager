@@ -8,18 +8,12 @@
 
 .jfl-b {
   display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   column-gap: 12px;
   width: 100%;
   min-height: 44px;
   text-align: start;
-}
-
-/* what really goes in, when the jars have less than the choice */
-.jfl-n {
-  flex-basis: 100%;
 }
 
 .jfl-l {
@@ -41,6 +35,8 @@
   margin-top: 8px;
 }
 
-.jfl-s {
-  margin-top: 8px;
+/* the phone's sheet title sits close to what follows: the same 12px as on the computer */
+html.phone .jfl,
+html.phone h3 + .jfl-f {
+  margin-top: 12px;
 }

@@ -120,9 +120,8 @@ test("take back from the jars: one take-back is enough when a jar pays a payment
 });
 
 test("Fill jar offers what is left of the monthly amount and what is missing", () => {
-  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 200, capE: 300, got: 0 }), { room: 800, monthly: 300, rest: 800 });
-  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 900, capE: 300, got: 0 }), { room: 100, monthly: 100, rest: 100 }); // the monthly amount is more than what is missing
-  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 300, capE: 300, got: 300 }), { room: 700, monthly: 0, rest: 700 }); // already in this month
-  assert.deepEqual(fillChoices({ open: true, need: 0, bal: 50, capE: null, got: 0 }), { room: Infinity, monthly: null, rest: null }); // no target, no monthly amount
-  assert.equal(fillChoices({ open: false, need: 1000, bal: 1000, capE: 0, got: 0 }).room, 0);
+  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 200, capE: 300, got: 0 }), { monthly: 300, rest: 800 });
+  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 900, capE: 300, got: 300 }), { monthly: 300, rest: 100 }); // the whole monthly amount again, past what is missing
+  assert.deepEqual(fillChoices({ open: true, need: 0, bal: 50, capE: null, got: 0 }), { monthly: null, rest: null }); // no target, no monthly amount
+  assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 1000, capE: 0, got: 0 }), { monthly: null, rest: 0 });
 });

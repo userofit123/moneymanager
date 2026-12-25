@@ -16,7 +16,7 @@ import { saveDoc, sendDoc } from "./docs.js";
 import { ingest } from "./sources/ingest.js";
 import { parseWiseCsv, parseBankCsv } from "./sources/csv.js";
 import { seedDemo } from "./seed.js";
-import { fillJars, readJars, poolOf } from "./jars.js";
+import { fillJars, readJars } from "./jars.js";
 import { sendNtfy, sendNtfyOnly, ntfyProblem, ntfyUrl, channelStatus, saveChannel, removeChannel, sendChannel, pushKey, pushSubscribe, pushUnsubscribe, pushStatus, sendPush, inboxAdd, inboxRead } from "./notify.js";
 import { listConnections, saveCreds, removeCreds, unlock, getCreds, markAssisted, FIELDS, PROVIDERS, baseOf, validId, nextId, setNickname } from "./connections.js";
 import * as auth from "./auth.js";
@@ -356,14 +356,13 @@ app.post("/api/gaps/:id/:action", json, wrap(async (req, res) => {
   res.json(r);
 }));
 app.post("/api/jars/fill", wrap(async (_req, res) => { const r = await fillJars(); res.json({ ...r, jars: await readJars({ query: q }) }); }));
-// what a fill may share right now (the "Fill jar" window says it before asking how much)
-app.get("/api/jars/pool", wrap(async (_req, res) => { const { pool } = await poolOf({ query: q }); res.json({ pool: Math.round(pool * 100) / 100 }); }));
 // "Fill jar": only that jar. amount: "monthly", "rest" or a number. Its own address, so a server without it says "not found"
 // instead of filling every jar.
 app.post("/api/jars/:id/fill", json, wrap(async (req, res) => {
-  const amount = req.body?.amount;
+  const { amount, press } = req.body || {};
   if (!(amount === "monthly" || amount === "rest" || (Number.isFinite(amount) && amount >= 0.01))) return res.status(400).json({ error: "Type an amount above 0." });
-  const r = await fillJars(undefined, { id: Number(req.params.id), how: amount }); res.json({ ...r, jars: await readJars({ query: q }) });
+  let r; try { r = await fillJars(undefined, { id: Number(req.params.id), how: amount, press: String(press || "").slice(0, 40) }); } catch (e) { if (!e.status) throw e; return res.status(e.status).json({ error: e.message }); }
+  res.json({ ...r, jars: await readJars({ query: q }) });
 }));
 // ---------- accounts you make yourself ----------
 const bad = (res, e) => res.status(400).json({ error: e.message });

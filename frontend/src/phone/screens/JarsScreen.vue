@@ -29,7 +29,7 @@ defineProps({ id: { type: String, default: null } });
 
 const J = useJars();
 const {
-  t, tk, data, M, home, save, ctx, fm, f0, tx, bufText, setBuffer, bufShown, BUF_PRESETS, filling, fill, fillJar, fillPool, askFill, doFill,
+  t, tk, data, M, home, save, ctx, fm, f0, tx, bufText, setBuffer, bufShown, BUF_PRESETS, filling, fill, fillJar, askFill, doFill,
   openNew, relAmt, doRelease, why, statTips, col, monthLine, pay, goalLine, GCLS, doneLine, goalFix, moveJarTo, reopenJar, resetAsk, resetShow, doReset,
 } = J;
 const nav = usePhoneNav();
@@ -145,7 +145,7 @@ const priOptions = computed(() => (M.value?.jars || []).map((x, k) => ({ value: 
 
     <ActionSheet v-model:open="pageOpen" :title="t('nav.jars')" :actions="pageActs" />
     <PickerSheet v-model:open="fillOpen" required :title="t('jars.fillFrom')" :options="fillOpts" :model-value="J.fillMode.value" @update:model-value="J.setFillMode($event)" />
-    <JarFill :jar="fillJar" :pool="fillPool" :mode="J.fillMode.value" @close="askFill(null)" @fill="doFill" />
+    <JarFill :jar="fillJar" @close="askFill(null)" @fill="doFill" />
     <JarsReset :open="resetAsk" :plan="resetShow" @close="resetAsk = false" @yes="doReset" />
     <ActionSheet v-model:open="moreOpen" :title="moreJar ? tx(moreJar.n) : ''" :actions="actions" />
     <PickerSheet v-if="M" v-model:open="priOpen" required :title="t('jars.pick')" :options="priOptions" :model-value="priJar ? priJar.ix + 1 : null" @update:model-value="setPri" />

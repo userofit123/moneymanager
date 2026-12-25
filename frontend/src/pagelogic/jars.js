@@ -61,22 +61,16 @@ export function useJars() {
   }
   const fill = () => runFill("/api/jars/fill", { method: "POST" }, (j) => (j.applied ? t("jars.filled", { n: j.applied, amount: fm(j.total || 0) }, j.applied) : t("jarp.nothing")));
 
-  // "Fill jar" (one jar, components/JarFill.vue): asks how much, then fills from the same money as "Fill now".
+  // "Fill jar" (one jar, components/JarFill.vue): asks how much and puts exactly that in.
   const fillId = ref(null);
   const fillJar = computed(() => (fillId.value == null ? null : M.value?.jars.find((x) => x.id === fillId.value) || null));
-  // fillPool: what a fill may take now, for the window to say; null until it arrives (or when it cannot be fetched)
-  const fillPool = ref(null);
-  const askFill = (id) => {
-    menu.value = null; fillId.value = id;
-    if (id == null) return; // closing: the number stays while the window fades out
-    fillPool.value = null;
-    data.api("/api/jars/pool").then((r) => { if (fillId.value === id && Number.isFinite(r.pool)) fillPool.value = r.pool; }).catch(() => {});
-  };
-  // how: "monthly", "rest" or a typed number; amount: the sum that was asked for
-  const doFill = (how, amount) => {
+  // press names this opening of the window: the server takes the same press only once
+  let press = "";
+  const askFill = (id) => { menu.value = null; fillId.value = id; press = Date.now().toString(36) + Math.random().toString(36).slice(2, 10); };
+  // how: "monthly", "rest" or a typed number
+  const doFill = (how) => {
     const j = fillJar.value; fillId.value = null; if (!j) return;
-    const left = fillMode.value === "leftover";
-    runFill("/api/jars/" + j.id + "/fill", sendJson("POST", { amount: how }), (r) => (!r.total ? t(left ? "jars.one.noneLeft" : "jars.one.noneFree") : t("jars.one.done", { amount: fm(r.total), name: tx(j.n) }) + (r.total < amount - 0.5 ? " " + t(left ? "jars.one.onlyLeft" : "jars.one.onlyFree") : "")));
+    runFill("/api/jars/" + j.id + "/fill", sendJson("POST", { amount: how, press }), (r) => (r.total ? t("jars.one.done", { amount: fm(r.total), name: tx(j.n) }) : t("jarp.nothing")));
   };
 
   // The ⋯ menu and the history menu: { id, kind: "more" | "hist", btn }.
@@ -175,7 +169,7 @@ export function useJars() {
 
   return {
     t, tk, locale, data, S, M, home, mlab, save, ctx, fm, f0, tx, dstr, catLabel,
-    bufText, setBuffer, bufShown, BUF_PRESETS, fillMode, setFillMode, filling, fill, fillJar, fillPool, askFill, doFill,
+    bufText, setBuffer, bufShown, BUF_PRESETS, fillMode, setFillMode, filling, fill, fillJar, askFill, doFill,
     menu, toggleMenu, histOf, hist, histName, noteText, amtText, amtCls, histOpen, HIST_N, allOf, allKind, openAll, allName, ofKind, allHist, allKinds,
     openNew, openEdit, doneAsk, askDone, doDone, delAsk, askDel, doDel, relAmt, relAsk, doRelease, why, resetAsk, resetShow, askReset, doReset,
     payoff, kindOf, stLabel, stBody, stTip, priTip, catTip, etaWhen, etaShow, etaTip, statTips, lateText, ringText, RC, KI, col, monthLine, pay,
