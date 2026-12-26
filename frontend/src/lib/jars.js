@@ -304,18 +304,29 @@ export function fillChoices(j) {
 }
 // Money put into a jar: it counts as received this month (balIn), and shows in the jar's history.
 function jarIn(j, amt, note) {
-  j.balIn = true; j.balNote = note; j.got = r2((+j.got || 0) + amt);
+  j.balIn = true; j.balNote = note; j.got = Math.max(0, r2((+j.got || 0) + amt));
   j.moves = [{ amt, note, at: new Date().toISOString() }, ...(j.moves || [])]; if (j.ledger != null) j.ledger = r2(j.ledger + amt);
 }
 // "Fill jar": puts exactly this amount into one jar, whatever money is free or left from last month. It is saved like any
 // change, so what goes in is the amount that was on the button. balPut tells the server how much was put in by hand
-// (server/src/state.js); servers before it still record the money through balIn. Undo takes the same amount out again.
+// (server/src/state.js); servers before it still record the money through balIn. Several fills (and their undo) can wait
+// for one save, when there is no connection: balPut is their sum, and balNote names what the sum is.
+function byHand(j, amt) {
+  const put = r2((+j.balPut || 0) + amt);
+  jarIn(j, amt, amt > 0 ? "Filled by hand" : "Undone");
+  j.bal = r2((+j.bal || 0) + amt); jarClamp(j);
+  j.balEdit = true; j.balPut = put; j.balNote = put < 0 ? "Undone" : "Filled by hand";
+}
 export function putInJar(S, id, amt, ctx) {
   const j = jarsOpen(S).find((x) => x.id == id);
   if (!j || !(amt > 0)) return [];
-  jarIn(j, amt, "Filled by hand");
-  j.bal = r2((+j.bal || 0) + amt); j.balEdit = true; j.balPut = amt;
+  byHand(j, amt);
   return [["Filled jar", ctx.fm(amt) + " put into " + j.n, { type: "jarPut", id: j.id, amt }]];
+}
+// Undo of "Fill jar": the same amount comes out (or what is still in the jar), whatever else changed since.
+export function undoPut(S, { id, amt }) {
+  const j = (S.jars || []).find((x) => x.id == id), back = j ? r2(Math.min(amt, Math.max(0, +j.bal || 0))) : 0;
+  if (back > 0) byHand(j, -back);
 }
 // "Reset jars": all the money in the open jars (only the part that sits in your accounts) is taken out and shared again,
 // in order of priority. Jars with a target get up to their target first (a pay-off jar's target is what is owed, and what

@@ -3,7 +3,7 @@ import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { reset, pool, q, jarsAsap } from "./helpers.js";
 import { getState, putState } from "../src/state.js";
-import { putInJar } from "../../frontend/src/lib/jars.js";
+import { putInJar, undoPut } from "../../frontend/src/lib/jars.js";
 const { fillJars, poolOf, thisMonth } = await import("../src/jars.js");
 
 const month = thisMonth(), ctx = { fm: (v) => "₪" + v };
@@ -59,6 +59,18 @@ test("Fill now afterwards shares last month's leftover less what was put in by h
   const S = await getState(), j = S.jars.find((x) => x.id == 801); j.bal = 0; j.balEdit = true; j.balPut = -600; await putState(S); // what Undo sends
   assert.equal((await left()).filled, 0);
   assert.deepEqual(await moves(801), [[600, "Filled by hand", false], [-600, "Undone", false]]);
+});
+
+test("fills and undo that waited for one save are recorded as their sum", async () => {
+  await q("DELETE FROM jar_movements"); await q("UPDATE jars SET balance=0");
+  await leftover(2000); await q("UPDATE accounts SET balance=0");
+  const filled = async () => (await q("SELECT value FROM settings WHERE key='jars_leftover'")).rows[0].value.filled;
+  let S = await getState(); putInJar(S, 801, 500, ctx); putInJar(S, 801, 300, ctx); await putState(S);
+  assert.deepEqual(await moves(801), [[800, "Filled by hand", false]]); assert.equal(await filled(), 800);
+  S = await getState(); const [[, , u]] = putInJar(S, 801, 500, ctx); putInJar(S, 801, 300, ctx); undoPut(S, u); await putState(S);
+  assert.deepEqual((await moves(801)).at(-1), [300, "Filled by hand", false]); assert.equal(await filled(), 1100);
+  S = await getState(); const [[, , v]] = putInJar(S, 801, 500, ctx); undoPut(S, v); await putState(S); // a sum of 0: nothing to record
+  assert.equal((await moves(801)).length, 2); assert.equal(await filled(), 1100); assert.equal((await row(801)).bal, 1100);
 });
 
 test("two fills at once never spend the same money twice", async () => {

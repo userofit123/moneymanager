@@ -9,6 +9,7 @@ import { request, getJson, sendJson } from "../core/http.js";
 import { sampleOn, sampleState } from "./sample.js";
 import { makePatch, applyPatch } from "../core/undoPatch.js";
 import { readJson, writeJson } from "../core/prefs.js";
+import { undoPut } from "../lib/jars.js";
 import { earnedOf, takeBack } from "../lib/points.js";
 import { now } from "../core/clock.js";
 
@@ -41,6 +42,7 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
   const last = readJson("moneyFxLast", null);
   const fx = shallowRef({ fx: (last && last.fx) || {}, series: {}, asOf: (last && last.asOf) || null, stale: !!last, live: false });
   let stop = null, listening = false, busy = null, dirty = false, timer = null, failed = false;
+  let told = []; // history lines whose message waits until they are really saved (change's whenSaved)
   const hooks = { settle, notify, earn };
 
   // Loads the data. Asking again while a load is running joins that load instead of starting another.
@@ -105,7 +107,8 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
 
   // change(edit): edit(copy) changes a copy of the data and returns the change-history lines [[action, detail, undo?, who?], ...]
   // (or false to cancel). The copy is shown at once and saved shortly after. Returns the new history entries.
-  function change(edit, { quiet = false } = {}) {
+  // whenSaved: its message shows only once the server has it, and never when the server's newer copy replaced it.
+  function change(edit, { quiet = false, whenSaved = false } = {}) {
     const cur = state.value;
     if (!cur) return [];
     const next = structuredClone(cur);
@@ -129,7 +132,8 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
     state.value = next;
     if (JSON.stringify(next) !== JSON.stringify(cur)) { dirty = true; schedule(delay); }
     const mine = entries.filter((e) => e.who !== "System");
-    if (mine.length && !quiet) hooks.notify("saved", { entries: mine });
+    if (whenSaved) told.push(...mine);
+    else if (mine.length && !quiet) hooks.notify("saved", { entries: mine });
     return entries;
   }
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(flush, ms); }
@@ -137,11 +141,13 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
   async function flush() {
     if (saving.value || !dirty || !state.value) return;
     saving.value = true; dirty = false;
+    const say = told; told = [];
     const sent = state.value, fresh = (sent.audit || []).filter((a) => !a.id), edited = new Set((sent.jars || []).filter((x) => x.balEdit).map((x) => x.id));
     try {
       const r = await send(sent);
       if (r.status === 409) {
         state.value = r.json.state; // the server's copy wins; the person repeats the last change
+        told = [];
         hooks.notify("stale");
         saving.value = false;
         resettle();
@@ -161,7 +167,10 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
       if (j.filled) hooks.notify("filled", { n: j.filled });
       failed = false; offline.value = false;
       hooks.notify("clear", { key: "savefail" });
+      const kept = say.filter((e) => !e.undo || lineOf(next, e)?.undo); // not one that was undone before it was saved
+      if (kept.length) hooks.notify("saved", { entries: kept });
     } catch {
+      told = [...say, ...told];
       failed = true; dirty = true;
       const off = typeof navigator !== "undefined" && navigator.onLine === false;
       offline.value = off;
@@ -171,10 +180,11 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
     saving.value = false;
     if (dirty && !failed) schedule(200);
   }
+  const saveDone = async () => { while (saving.value) await new Promise((r) => setTimeout(r, 40)); };
   // Waits for any save to finish. Used before calls that need the server to have the latest data.
   async function flushNow() {
     clearTimeout(timer);
-    while (saving.value) await new Promise((r) => setTimeout(r, 40));
+    await saveDone();
     if (dirty) await flush();
   }
   // A call to the server after the data is saved. Throws an Error with the server's own message when it says no.
@@ -185,10 +195,13 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     return j;
   }
-  // Undo one change from the history.
+  const lineOf = (S, entry) => (S?.audit || []).find((x) => (entry.id != null ? x.id === entry.id : x.t === entry.t && x.action === entry.action && x.detail === entry.detail));
+  // Undo one change from the history. It waits for a save that is on its way: a jar's money changed during a save would be
+  // taken for saved with it.
   function undo(entry) {
+    if (saving.value) return saveDone().then(() => undo(entry));
     change((S) => {
-      const e = (S.audit || []).find((x) => (entry.id != null ? x.id === entry.id : x.t === entry.t && x.action === entry.action && x.detail === entry.detail));
+      const e = lineOf(S, entry);
       const u = e && e.undo;
       if (!u) return false;
       if (u.pts) takeBack(S, u.pts, now.value);
@@ -196,22 +209,18 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
       else if (u.type == "tx") { const t = S.tx.find((x) => x.id == u.id); if (t) t[u.f] = u.old; }
       else if (u.type == "budget") { if (u.old == null) delete S.budgets[u.k]; else S.budgets[u.k] = u.old; }
       else if (u.type == "merchant") { S.hiddenMerchants = (S.hiddenMerchants || []).filter((x) => x != u.name); }
-      else if (u.type == "jarPut") {
-        // "Fill jar" taken back: the same amount comes out (or what is still in the jar), whatever else changed since
-        const j = S.jars.find((x) => x.id == u.id), amt = j ? +Math.min(u.amt, Math.max(0, j.bal)).toFixed(2) : 0;
-        if (amt > 0) { j.bal = +(j.bal - amt).toFixed(2); j.out = Math.min(+j.out || 0, j.bal); j.got = Math.max(0, +((+j.got || 0) - amt).toFixed(2)); j.balEdit = true; j.balNote = "Undone"; j.balPut = -amt; }
-      }
+      else if (u.type == "jarPut") undoPut(S, u);
       else if (u.type == "jar") {
         const j = S.jars.find((x) => x.id == u.id);
         if (j) { const was = j[u.f]; j[u.f] = u.old; if (u.f == "bal") { j.balEdit = true; if (u.old > was) { j.balUndo = 1; j.balNote = "Undone"; j.got = +((+j.got || 0) + (u.old - was)).toFixed(2); } } }
       }
       e.undo = null;
       return [["Undid a change", e.action + ": " + e.detail]];
-    });
+    }, { whenSaved: lineOf(state.value, entry)?.undo?.type === "jarPut" });
   }
   const isDirty = () => dirty;
 
-  return { state, fx, loadFx, loading, error, offline, saving, load, refreshIfChanged, start, end, change, flush, flushNow, api, undo, isDirty, hooks };
+  return { state, fx, loadFx, loading, error, offline, saving, load, refreshIfChanged, saveDone, start, end, change, flush, flushNow, api, undo, isDirty, hooks };
 }
 
 // The server sends the jars back after it fills them. A jar whose balance was just typed keeps the typed balance (like applyJars).

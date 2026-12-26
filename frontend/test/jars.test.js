@@ -152,3 +152,42 @@ test("Fill jar puts in exactly the amount on the button, for every kind of jar, 
   assert.equal(jar(1).bal, 4123.45);
   assert.deepEqual(putInJar(D.state.value, 99, 5, {}), []);
 });
+
+// Fills that wait for one save (no connection), their undo, and a save the server turns down
+const fillStore = () => {
+  const S = base(); S.accounts[0].v = 0; S.audit = []; S.jars = [{ id: 1, n: "Pay-back", p: 1, kind: "payoff", need: 4000, cap: 1000, bal: 2145, out: 2145, got: 0, ledger: 2145, moves: [] }];
+  const o = { mode: "ok", sent: [], said: [], hold: null };
+  o.D = createDataStore({ fetchJson: async () => structuredClone(S), connect: () => () => {}, delay: 1e6, notify: (k, x) => o.said.push(k === "saved" ? x.entries.map((e) => e.detail).join(" + ") : k),
+    send: async (s) => { if (o.hold) await o.hold; if (o.mode === "fail") throw new Error("down"); if (o.mode === "stale") return { status: 409, ok: false, json: { state: { ...structuredClone(S), rev: 9 } } }; o.sent.push(structuredClone(s)); return { ok: true, status: 200, json: { rev: o.sent.length + 1, auditIds: [] } }; } });
+  o.fill = async (amt) => { const [line] = o.D.change((s) => putInJar(s, 1, amt, { fm: (v) => "₪" + v }), { whenSaved: true }); await o.D.flushNow(); return line; };
+  o.last = () => { const j = o.sent.at(-1).jars[0]; return [j.bal, j.balPut, j.balNote]; };
+  o.online = async () => { o.mode = "ok"; o.said.length = 0; await o.D.flushNow(); o.D.end(); };
+  return o;
+};
+test("fills and undo that wait for a connection are saved as their sum, and said only once they are saved", async () => {
+  for (const [name, steps, want, said] of [
+    ["two fills", async (o) => { await o.fill(500); await o.fill(300); }, [2945, 800, "Filled by hand"], ["₪500 put into Pay-back + ₪300 put into Pay-back"]],
+    ["fill, undo", async (o) => { const a = await o.fill(500); o.D.undo(a); }, [2145, 0, "Filled by hand"], ["Filled jar: ₪500 put into Pay-back"]],
+    ["fill, fill, undo the first", async (o) => { const a = await o.fill(500); await o.fill(300); o.D.undo(a); }, [2445, 300, "Filled by hand"], ["₪300 put into Pay-back + Filled jar: ₪500 put into Pay-back"]],
+  ]) {
+    const o = fillStore(); await o.D.load(); o.mode = "fail"; await steps(o);
+    assert.ok(!o.said.some((x) => /put into/.test(x)), name);
+    const j = o.D.state.value.jars[0]; assert.equal(j.ledger, j.bal, name); // the history adds up before the save too
+    await o.online(); assert.deepEqual(o.last(), want, name); assert.deepEqual(o.said.filter((x) => x !== "clear"), said, name);
+  }
+  // a saved fill undone without a connection, then another fill
+  const o = fillStore(); await o.D.load(); const a = await o.fill(500); o.mode = "fail"; o.D.undo(a); await o.fill(200); await o.online();
+  assert.deepEqual(o.last(), [2345, -300, "Undone"]);
+});
+test("a fill the server turns down (newer data there) is never said to be in", async () => {
+  const o = fillStore(); await o.D.load(); o.mode = "stale"; await o.fill(500);
+  assert.equal(o.D.state.value.jars[0].bal, 2145); assert.deepEqual(o.said, ["stale"]);
+  await o.D.flushNow(); assert.ok(!o.said.some((x) => /put into/.test(x)));
+});
+test("Undo pressed while the fill is being saved waits for it, and is saved too", async () => {
+  const o = fillStore(); await o.D.load(); let go; o.hold = new Promise((r) => (go = r));
+  const [line] = o.D.change((s) => putInJar(s, 1, 500, { fm: (v) => "₪" + v }), { whenSaved: true });
+  const saving = o.D.flushNow(); while (!o.D.saving.value) await null;
+  const undone = o.D.undo(line); o.hold = null; go(); await saving; await undone; await o.online();
+  assert.deepEqual(o.last(), [2145, -500, "Undone"]); assert.equal(o.sent.length, 2);
+});

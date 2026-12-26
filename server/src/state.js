@@ -281,7 +281,7 @@ export async function putState(S) {
           const old = +((await c.query("SELECT balance FROM jars WHERE id=$1", [j.id])).rows[0]?.balance ?? j.bal), put = +j.balPut || 0, delta = +(j.bal - old - put).toFixed(2);
           await c.query("UPDATE jars SET balance=$2 WHERE id=$1", [j.id, j.bal]);
           // balPut: money put in with "Fill jar" (below 0: undone). Recorded on its own, apart from anything else that changed in the same save
-          if (put) { byHand += put; await c.query("INSERT INTO jar_movements (jar_id,amount,note,month) VALUES ($1,$2,$3,$4)", [j.id, put, put > 0 ? "Filled by hand" : "Undone", thisMonth()]); j.balNote = j.balPaid ? "Paid" : ""; }
+          if (put) { byHand += put; await c.query("INSERT INTO jar_movements (jar_id,amount,note,month) VALUES ($1,$2,$3,$4)", [j.id, put, put > 0 ? "Filled by hand" : "Undone", thisMonth()]); j.balNote = j.balPaid ? "Paid" : j.balReset ? "Reset jars" : ""; }
           // balPaid: the change is a payment out of the jar (or taking one back), which is spending, not a return of money
           // balIn: money shared out again by "Reset jars" counts as received this month, so the monthly fill does not add it twice
           // balReset: the change is part of "Reset jars"; money a reset takes out does not reopen the jar's monthly amount

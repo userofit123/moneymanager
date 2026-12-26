@@ -69,11 +69,13 @@ export function useJars() {
     filling.value = true;
     // the newest numbers first: when another device filled the jar meanwhile, "all that's missing" would put in too much
     await data.flushNow(); await data.refreshIfChanged();
-    const j = fillJar.value, rest = j && fillChoices(j).rest;
+    await data.saveDone(); // a jar's money changed during a save would be taken for saved with it
+    // the jar the button was pressed for, even if its window was closed meanwhile
+    const j = M.value?.jars.find((x) => x.id === id), rest = j && fillChoices(j).rest;
     if (j && how === "rest" && rest !== amount) toast(t("jars.one.changed", { amount: fm(rest) }), { kind: "info", title: tx(j.n) }); // the window stays open with the new amount
     else {
-      fillId.value = null;
-      if (j) save((s) => { const l = putInJar(s, id, amount, ctx()); return l.length ? l : false; });
+      if (fillId.value === id) fillId.value = null;
+      if (j) data.change((s) => { const l = putInJar(s, id, amount, ctx()); return l.length ? l : false; }, { whenSaved: true });
       await data.flushNow(); // saved before the next fill can start
     }
     filling.value = false;
