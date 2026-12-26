@@ -145,7 +145,7 @@ const priOptions = computed(() => (M.value?.jars || []).map((x, k) => ({ value: 
 
     <ActionSheet v-model:open="pageOpen" :title="t('nav.jars')" :actions="pageActs" />
     <PickerSheet v-model:open="fillOpen" required :title="t('jars.fillFrom')" :options="fillOpts" :model-value="J.fillMode.value" @update:model-value="J.setFillMode($event)" />
-    <JarFill :jar="fillJar" @close="askFill(null)" @fill="doFill" />
+    <JarFill :jar="fillJar" :busy="filling" @close="askFill(null)" @fill="doFill" />
     <JarsReset :open="resetAsk" :plan="resetShow" @close="resetAsk = false" @yes="doReset" />
     <ActionSheet v-model:open="moreOpen" :title="moreJar ? tx(moreJar.n) : ''" :actions="actions" />
     <PickerSheet v-if="M" v-model:open="priOpen" required :title="t('jars.pick')" :options="priOptions" :model-value="priJar ? priJar.ix + 1 : null" @update:model-value="setPri" />

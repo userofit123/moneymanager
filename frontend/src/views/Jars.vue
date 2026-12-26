@@ -184,7 +184,7 @@ onMounted(() => { data.start(); });
       <div class="flex" style="justify-content:flex-end;gap:10px"><button type="button" class="btn o" data-a="close" @click="delAsk = null">{{ t("jars.cancel") }}</button><button type="button" class="btn r" data-a="jarDelYes" @click="doDel">{{ t("jars.menu.del") }}</button></div>
     </BaseSheet>
 
-    <JarFill :jar="fillJar" @close="askFill(null)" @fill="doFill" />
+    <JarFill :jar="fillJar" :busy="filling" @close="askFill(null)" @fill="doFill" />
 
     <JarsReset :open="resetAsk" :plan="resetShow" @close="resetAsk = false" @yes="doReset" />
 

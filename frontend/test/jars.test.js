@@ -1,7 +1,8 @@
 // The Jars page's numbers: what is free, the monthly fill, each jar's state, goals and completed jars.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { jarsModel, takeBackAmt, releaseJars, jarCtx, fillChoices } from "../src/lib/jars.js";
+import { createDataStore } from "../src/stores/data.js";
+import { jarsModel, takeBackAmt, releaseJars, jarCtx, fillChoices, putInJar } from "../src/lib/jars.js";
 
 const NOW = new Date(2026, 9, 17, 12); // 17 Oct 2026
 const base = () => ({
@@ -119,9 +120,35 @@ test("take back from the jars: one take-back is enough when a jar pays a payment
   assert.equal(takeBackAmt(F2.jarsOver, F2.inJars), 0);
 });
 
-test("Fill jar offers what is left of the monthly amount and what is missing", () => {
+test("Fill jar offers the whole monthly amount and what is missing", () => {
   assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 200, capE: 300, got: 0 }), { monthly: 300, rest: 800 });
   assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 900, capE: 300, got: 300 }), { monthly: 300, rest: 100 }); // the whole monthly amount again, past what is missing
   assert.deepEqual(fillChoices({ open: true, need: 0, bal: 50, capE: null, got: 0 }), { monthly: null, rest: null }); // no target, no monthly amount
   assert.deepEqual(fillChoices({ open: false, need: 1000, bal: 1000, capE: 0, got: 0 }), { monthly: null, rest: 0 });
+});
+
+// the owner's jar: owes 4,000, paid back 2,145, 1,000 a month, with no money left from last month
+test("Fill jar puts in exactly the amount on the button, for every kind of jar, and Undo takes it out again", async () => {
+  const S = base(); S.accounts[0].v = 0; S.cfg = { ...S.cfg, jarFill: "leftover" }; S.audit = [];
+  S.jars = [
+    { id: 1, n: "Pay-back", p: 1, kind: "payoff", need: 4000, cap: 1000, bal: 2145, out: 2145, got: 0 }, { id: 2, n: "Goal", p: 2, need: 5000, cap: 400, bal: 1200.5, got: 0 },
+    { id: 3, n: "Monthly", p: 3, need: 0, cap: 300, bal: 50, got: 0 }, { id: 4, n: "Bill", p: 4, need: 900, cap: null, bal: 125, got: 0 },
+    { id: 5, n: "Deadline", p: 5, need: 6000, cap: 0, auto: true, due: "2027-08-01", bal: 500, got: 0 }, { id: 6, n: "No monthly", p: 6, need: 2000, cap: 0, bal: 0, got: 0 },
+  ];
+  const sent = [], D = createDataStore({ fetchJson: async () => structuredClone(S), connect: () => () => {}, send: async (s) => { sent.push(structuredClone(s)); return { ok: true, status: 200, json: { rev: sent.length + 1, auditIds: [] } }; }, delay: 5 });
+  await D.load();
+  const jar = (id) => jarsModel(D.state.value, NOW).jars.find((j) => j.id == id);
+  assert.deepEqual(fillChoices(jar(1)), { monthly: 1000, rest: 1855 });
+  for (const { id } of S.jars) for (const how of ["rest", "monthly", "monthly", 123.45]) {
+    const c = fillChoices(jar(id)), amt = typeof how == "number" ? how : c[how], was = jar(id).bal;
+    if (!amt) continue;
+    const [line] = D.change((s) => putInJar(s, id, amt, jarCtx(jarsModel(s, NOW), (v) => "₪" + v)));
+    await D.flushNow();
+    assert.equal(jar(id).bal, +(was + amt).toFixed(2), `${jar(id).n} ${how}`);
+    const j = sent.at(-1).jars.find((x) => x.id == id);
+    assert.deepEqual([j.balEdit, j.balIn, j.balPut, j.balNote], [true, true, amt, "Filled by hand"]); // balIn: servers that do not know balPut record it too
+    if (how == "monthly") { D.undo(line); await D.flushNow(); assert.equal(jar(id).bal, was); assert.equal(sent.at(-1).jars.find((x) => x.id == id).balPut, -amt); }
+  }
+  assert.equal(jar(1).bal, 4123.45);
+  assert.deepEqual(putInJar(D.state.value, 99, 5, {}), []);
 });

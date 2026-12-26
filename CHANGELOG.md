@@ -4,6 +4,10 @@ What changed in each version. The web app (Docker) and the Windows app share one
 
 Versions follow semantic versioning: **patch** (0.1.1) for fixes, **minor** (0.2.0) for new features, **major** (1.0.0) for changes that need action from you. The newest section is the version being released.
 
+## [Unreleased]
+- **Fill jar puts in the amount on the button, every time.** It could still say "Nothing to fill" when the app's page was newer than the server behind it. It now works with older servers too, for every kind of jar.
+- **Undo after filling a jar.** The message after a fill has **Undo**, which takes the same amount out again.
+
 ## [0.23.1] - 2026-12-25
 - **Fill jar now just fills the jar.** It puts in exactly what you choose, even when nothing is left from last month. You can put in the monthly amount as many times as you like. **Fill now** and the automatic fill work as before.
 

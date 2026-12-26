@@ -196,6 +196,11 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
       else if (u.type == "tx") { const t = S.tx.find((x) => x.id == u.id); if (t) t[u.f] = u.old; }
       else if (u.type == "budget") { if (u.old == null) delete S.budgets[u.k]; else S.budgets[u.k] = u.old; }
       else if (u.type == "merchant") { S.hiddenMerchants = (S.hiddenMerchants || []).filter((x) => x != u.name); }
+      else if (u.type == "jarPut") {
+        // "Fill jar" taken back: the same amount comes out (or what is still in the jar), whatever else changed since
+        const j = S.jars.find((x) => x.id == u.id), amt = j ? +Math.min(u.amt, Math.max(0, j.bal)).toFixed(2) : 0;
+        if (amt > 0) { j.bal = +(j.bal - amt).toFixed(2); j.out = Math.min(+j.out || 0, j.bal); j.got = Math.max(0, +((+j.got || 0) - amt).toFixed(2)); j.balEdit = true; j.balNote = "Undone"; j.balPut = -amt; }
+      }
       else if (u.type == "jar") {
         const j = S.jars.find((x) => x.id == u.id);
         if (j) { const was = j[u.f]; j[u.f] = u.old; if (u.f == "bal") { j.balEdit = true; if (u.old > was) { j.balUndo = 1; j.balNote = "Undone"; j.got = +((+j.got || 0) + (u.old - was)).toFixed(2); } } }
@@ -206,7 +211,7 @@ export function createDataStore({ fetchJson = getState, connect = connectLive, s
   }
   const isDirty = () => dirty;
 
-  return { state, fx, loadFx, loading, error, offline, saving, load, start, end, change, flush, flushNow, api, undo, isDirty, hooks };
+  return { state, fx, loadFx, loading, error, offline, saving, load, refreshIfChanged, start, end, change, flush, flushNow, api, undo, isDirty, hooks };
 }
 
 // The server sends the jars back after it fills them. A jar whose balance was just typed keeps the typed balance (like applyJars).
@@ -218,7 +223,7 @@ function mergeJars(mine, theirs, same) {
     return sj ? { ...j, got: sj.got, paid: sj.paid || 0, moves: sj.moves, ledger: sj.ledger } : j;
   });
 }
-const strip = (j) => { const o = { ...j }; delete o.balEdit; delete o.balNote; delete o.balUndo; delete o.balPaid; delete o.balIn; delete o.balReset; return o; };
+const strip = (j) => { const o = { ...j }; delete o.balEdit; delete o.balNote; delete o.balUndo; delete o.balPaid; delete o.balIn; delete o.balReset; delete o.balPut; return o; };
 
 // ?sample=1 on the test site shows made-up data instead (see sample.js). Nothing is saved then.
 export const data = sampleOn()

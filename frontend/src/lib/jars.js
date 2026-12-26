@@ -298,10 +298,24 @@ export function releaseJars(S, over, ctx) {
   return logs;
 }
 // "Fill jar" (one jar): the amounts it offers, from a jar of jarsModel. monthly: its monthly amount, whatever already went
-// in this month (null: none). rest: all it is missing (null: no target; 0: full). The server works the same amounts out
-// again when it fills (server/src/jars.js askedOf).
+// in this month (null: none). rest: all it is missing (null: no target; 0: full).
 export function fillChoices(j) {
   return { monthly: j.capE > 0 ? j.capE : null, rest: j.open ? null : Math.max(0, r2(j.need - j.bal)) };
+}
+// Money put into a jar: it counts as received this month (balIn), and shows in the jar's history.
+function jarIn(j, amt, note) {
+  j.balIn = true; j.balNote = note; j.got = r2((+j.got || 0) + amt);
+  j.moves = [{ amt, note, at: new Date().toISOString() }, ...(j.moves || [])]; if (j.ledger != null) j.ledger = r2(j.ledger + amt);
+}
+// "Fill jar": puts exactly this amount into one jar, whatever money is free or left from last month. It is saved like any
+// change, so what goes in is the amount that was on the button. balPut tells the server how much was put in by hand
+// (server/src/state.js); servers before it still record the money through balIn. Undo takes the same amount out again.
+export function putInJar(S, id, amt, ctx) {
+  const j = jarsOpen(S).find((x) => x.id == id);
+  if (!j || !(amt > 0)) return [];
+  jarIn(j, amt, "Filled by hand");
+  j.bal = r2((+j.bal || 0) + amt); j.balEdit = true; j.balPut = amt;
+  return [["Filled jar", ctx.fm(amt) + " put into " + j.n, { type: "jarPut", id: j.id, amt }]];
 }
 // "Reset jars": all the money in the open jars (only the part that sits in your accounts) is taken out and shared again,
 // in order of priority. Jars with a target get up to their target first (a pay-off jar's target is what is owed, and what
@@ -325,16 +339,16 @@ export function resetPlan(S) {
 // Applies resetPlan: one history line for the whole reset (Undo puts every jar back). Each jar's money taken out or put in
 // is recorded like any other (jarOut / jarIn), so "received this month" stays true.
 export function resetJars(S, ctx) {
-  const P = resetPlan(S), now = new Date().toISOString();
+  const P = resetPlan(S);
   let n = 0;
   P.rows.forEach((r) => {
     const j = S.jars.find((x) => x.id == r.id), d = r2(r.after - r.before);
     if (!j || Math.abs(d) < 0.005) return;
-    n++; j.balEdit = true; j.balNote = "Reset jars"; j.balReset = true;
+    n++; j.balEdit = true; j.balReset = true;
     // money a reset takes out does not lower what the jar received this month: a reset is the final result, the next fill
     // does not top the jar up again
-    if (d < 0) { const got = j.got; jarOut(j, -d, "Reset jars"); j.got = got; }
-    else { j.balIn = true; j.got = r2((+j.got || 0) + d); j.moves = [{ amt: d, note: "Reset jars", at: now }, ...(j.moves || [])]; if (j.ledger != null) j.ledger = r2(j.ledger + d); }
+    if (d < 0) { const got = j.got; j.balNote = "Reset jars"; jarOut(j, -d, "Reset jars"); j.got = got; }
+    else jarIn(j, d, "Reset jars");
     j.bal = r.after; jarClamp(j);
   });
   if (!n) return [];

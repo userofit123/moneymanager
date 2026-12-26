@@ -3,7 +3,7 @@ import { q, tx, bumpRev } from "./db.js";
 import { healGaps } from "./engine.js";
 import { listConnections, PROVIDERS } from "./connections.js";
 import { addCore } from "./categories.js";
-import { readJars, fillJarsTx, thisMonth } from "./jars.js";
+import { readJars, fillJarsTx, countByHand, thisMonth } from "./jars.js";
 import { activeCurrencies, configuredCurrencies, rateOn } from "./fx.js";
 import { ilDate } from "./autodetect.js";
 import { isWhere, isHow } from "./ruleFields.js";
@@ -271,14 +271,17 @@ export async function putState(S) {
 
     // jars: the balance is only written when the user edited it (or the jar is new); fills are the server's job
     const jids = (S.jars || []).map((j) => j.id);
+    let byHand = 0;
     for (const j of S.jars || []) {
       const ex = await c.query("SELECT 1 FROM jars WHERE id=$1", [j.id]);
       if (ex.rowCount) {
         await c.query("UPDATE jars SET name=$2,priority=$3,target=$4,cap=$5,due=$6,bill_match=$7,auto_cap=$8,description=$9,bill_months=$10,done_at=$11,kind=$12,outside=$13 WHERE id=$1", [j.id, j.n, j.p, j.need, j.cap ?? null, j.due || null, j.bill || null, !!j.auto, String(j.desc || "").slice(0, 400), j.months || null, j.done || null, j.kind === "payoff" ? "payoff" : "", Math.max(0, +j.out || 0)]);
         if (j.balEdit) {
           // money taken out of a jar by hand (released, paid out, corrected) is recorded, so "received this month" stays true
-          const old = +((await c.query("SELECT balance FROM jars WHERE id=$1", [j.id])).rows[0]?.balance ?? j.bal), delta = +(j.bal - old).toFixed(2);
+          const old = +((await c.query("SELECT balance FROM jars WHERE id=$1", [j.id])).rows[0]?.balance ?? j.bal), put = +j.balPut || 0, delta = +(j.bal - old - put).toFixed(2);
           await c.query("UPDATE jars SET balance=$2 WHERE id=$1", [j.id, j.bal]);
+          // balPut: money put in with "Fill jar" (below 0: undone). Recorded on its own, apart from anything else that changed in the same save
+          if (put) { byHand += put; await c.query("INSERT INTO jar_movements (jar_id,amount,note,month) VALUES ($1,$2,$3,$4)", [j.id, put, put > 0 ? "Filled by hand" : "Undone", thisMonth()]); j.balNote = j.balPaid ? "Paid" : ""; }
           // balPaid: the change is a payment out of the jar (or taking one back), which is spending, not a return of money
           // balIn: money shared out again by "Reset jars" counts as received this month, so the monthly fill does not add it twice
           // balReset: the change is part of "Reset jars"; money a reset takes out does not reopen the jar's monthly amount
@@ -400,6 +403,7 @@ export async function putState(S) {
     // known-id deletion above ran before inserts, so fresh rows are safe; map ids back to the client entries
     let k = 0;
     for (const a of (S.audit || []).slice().reverse()) if (!a.id) ids.push(newIds[k++]);
+    if (byHand) await countByHand(c, byHand);
     // money available to jars is checked on every save too: a jar that has not had its money yet takes it now
     const fill = await fillJarsTx(c, thisMonth());
     if (fill.applied) await c.query("INSERT INTO audit_log (who,action,detail) VALUES ('System','Jars filled',$1)", [`${fill.applied} jar${fill.applied > 1 ? "s" : ""} received ₪${Math.round(fill.total)} for ${thisMonth()}`]);

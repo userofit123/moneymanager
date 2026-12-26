@@ -13,11 +13,10 @@ import { toast } from "../core/toast.js";
 import { tx } from "../core/heText.js";
 import { catLabel } from "../core/cats.js";
 import { TP } from "../core/tooltip.js";
-import { sendJson } from "../core/http.js";
 import { fm, f0 } from "../format.js";
 import { dstr } from "../dates.js";
 import { isolateNumbers } from "../core/polish.js";
-import { jarCtx, releaseJars, takeBackAmt, markDone, deleteJar, jarHistory, jarFormOf, goalFix, moveJar, moveJarTo, reopenJar, resetPlan, resetJars } from "../lib/jars.js";
+import { jarCtx, releaseJars, takeBackAmt, markDone, deleteJar, jarHistory, jarFormOf, goalFix, moveJar, moveJarTo, reopenJar, resetPlan, resetJars, fillChoices, putInJar } from "../lib/jars.js";
 import { displayName } from "../lib/activity.js";
 
 export function useJars() {
@@ -48,30 +47,37 @@ export function useJars() {
   });
 
   const filling = ref(false);
-  // said(answer) is the message shown after.
-  async function runFill(path, opt, said) {
+  async function fill() {
     if (filling.value) return;
     filling.value = true;
     try {
-      const j = await data.api(path, opt);
-      toast(said(j), { title: t("nav.jars") });
+      const j = await data.api("/api/jars/fill", { method: "POST" });
+      toast(j.applied ? t("jars.filled", { n: j.applied, amount: fm(j.total || 0) }, j.applied) : t("jarp.nothing"), { title: t("nav.jars") });
       await data.load();
     } catch (e) { toast(tx(e.message || t("jars.saveFailed")), { kind: "err" }); }
     filling.value = false;
   }
-  const fill = () => runFill("/api/jars/fill", { method: "POST" }, (j) => (j.applied ? t("jars.filled", { n: j.applied, amount: fm(j.total || 0) }, j.applied) : t("jarp.nothing")));
 
   // "Fill jar" (one jar, components/JarFill.vue): asks how much and puts exactly that in.
   const fillId = ref(null);
   const fillJar = computed(() => (fillId.value == null ? null : M.value?.jars.find((x) => x.id === fillId.value) || null));
-  // press names this opening of the window: the server takes the same press only once
-  let press = "";
-  const askFill = (id) => { menu.value = null; fillId.value = id; press = Date.now().toString(36) + Math.random().toString(36).slice(2, 10); };
-  // how: "monthly", "rest" or a typed number
-  const doFill = (how) => {
-    const j = fillJar.value; fillId.value = null; if (!j) return;
-    runFill("/api/jars/" + j.id + "/fill", sendJson("POST", { amount: how, press }), (r) => (r.total ? t("jars.one.done", { amount: fm(r.total), name: tx(j.n) }) : t("jarp.nothing")));
-  };
+  const askFill = (id) => { menu.value = null; fillId.value = id; };
+  // how: "monthly", "rest" or "custom"; amount: what the button said, or the typed amount
+  async function doFill(how, amount) {
+    const id = fillId.value;
+    if (id == null || filling.value) return;
+    filling.value = true;
+    // the newest numbers first: when another device filled the jar meanwhile, "all that's missing" would put in too much
+    await data.flushNow(); await data.refreshIfChanged();
+    const j = fillJar.value, rest = j && fillChoices(j).rest;
+    if (j && how === "rest" && rest !== amount) toast(t("jars.one.changed", { amount: fm(rest) }), { kind: "info", title: tx(j.n) }); // the window stays open with the new amount
+    else {
+      fillId.value = null;
+      if (j) save((s) => { const l = putInJar(s, id, amount, ctx()); return l.length ? l : false; });
+      await data.flushNow(); // saved before the next fill can start
+    }
+    filling.value = false;
+  }
 
   // The ⋯ menu and the history menu: { id, kind: "more" | "hist", btn }.
   const menu = ref(null);

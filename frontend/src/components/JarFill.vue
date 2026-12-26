@@ -1,6 +1,6 @@
 <script setup>
 // "Fill jar": puts money into one jar. Offers its monthly amount, all it is missing and a typed amount.
-// Opened from a jar's ⋯ menu (views/Jars.vue and the phone's Jars and Jar screens). jar: a jar of jarsModel (null: closed).
+// Opened from a jar's ⋯ menu (views/Jars.vue and the phone's Jars and Jar screens). jar: a jar of jarsModel (null: closed). busy: a fill is being saved.
 import { ref, computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import BaseSheet from "./BaseSheet.vue";
@@ -9,7 +9,7 @@ import { fillChoices } from "../lib/jars.js";
 import { fm } from "../format.js";
 import { tx } from "../core/heText.js";
 
-const props = defineProps({ jar: { type: Object, default: null } });
+const props = defineProps({ jar: { type: Object, default: null }, busy: Boolean });
 const emit = defineEmits(["close", "fill"]);
 const { t } = useI18n();
 
@@ -24,7 +24,7 @@ const choices = computed(() => (!c.value ? [] : [
 function put() {
   const v = typed.value === "" ? NaN : Math.round(+typed.value * 100) / 100;
   if (!(v > 0)) error.value = t("jars.one.bad");
-  else emit("fill", v);
+  else emit("fill", "custom", v);
 }
 </script>
 
@@ -33,14 +33,14 @@ function put() {
     <template v-if="j">
       <h3>{{ t("jars.one.title", { name: tx(j.n) }) }}</h3>
       <div v-if="choices.length" class="jfl">
-        <button v-for="[how, label, amount] in choices" :key="how" type="button" class="btn o jfl-b" :data-a="'jarFill-' + how" @click="emit('fill', how)"><span>{{ label }}</span><b class="num">{{ fm(amount) }}</b></button>
+        <button v-for="[how, label, amount] in choices" :key="how" type="button" class="btn o jfl-b" :data-a="'jarFill-' + how" :disabled="busy" @click="emit('fill', how, amount)"><span>{{ label }}</span><b class="num">{{ fm(amount) }}</b></button>
       </div>
       <form id="jfl-f" class="jfl-f" novalidate @submit.prevent="put">
         <label class="sm jfl-l" for="jfl-amt">{{ t("jars.other") }}</label>
         <div class="kin"><span class="kc">₪</span><MoneyInput id="jfl-amt" v-model="typed" inputmode="decimal" autocomplete="off" :aria-invalid="!!error" @update:model-value="error = ''" /></div>
         <div v-if="error" class="sm jfl-e" role="alert">{{ error }}</div>
       </form>
-      <div class="flex jrs-btns"><button type="button" class="btn o" data-a="close" @click="emit('close')">{{ t("jars.cancel") }}</button><button type="submit" form="jfl-f" class="btn" data-a="jarFill-custom">{{ t("jars.one.put") }}</button></div>
+      <div class="flex jrs-btns"><button type="button" class="btn o" data-a="close" @click="emit('close')">{{ t("jars.cancel") }}</button><button type="submit" form="jfl-f" class="btn" data-a="jarFill-custom" :disabled="busy">{{ t("jars.one.put") }}</button></div>
     </template>
   </BaseSheet>
 </template>

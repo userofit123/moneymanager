@@ -777,7 +777,7 @@
       "rest": "All that's missing",
       "put": "Put in",
       "bad": "Type an amount above 0.",
-      "done": "{amount} put into {name}."
+      "changed": "The jar changed in the meantime. {amount} is missing now."
     }
   },
   "tip": {
